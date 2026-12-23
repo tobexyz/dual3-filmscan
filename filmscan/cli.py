@@ -1,0 +1,182 @@
+"""Command line: `filmscan scan OUTDIR` (scan a strip) or with --from-pnm."""
+from __future__ import annotations
+
+import argparse
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+from . import __version__
+from .pipeline import DevelopOptions, develop_strip
+from .scan import ScanError, ScanSettings, build_command, scan_frame
+
+
+def parse_frames(spec: str) -> list[int]:
+    """'6' -> 1..6, '1-4', '1,3,5', '2-3,6'."""
+    spec = spec.strip()
+    if spec.isdigit():
+        n = int(spec)
+        return list(range(1, n + 1)) if n > 0 else []
+    out: list[int] = []
+    for part in spec.split(","):
+        a, _, b = part.partition("-")
+        try:
+            lo, hi = int(a), int(b or a)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError(f"bad frame list {spec!r}") from exc
+        if lo < 1 or hi < lo:
+            raise argparse.ArgumentTypeError(f"bad frame list {spec!r}")
+        out += range(lo, hi + 1)
+    return sorted(set(out))
+
+
+def parse_rotate_frame(spec: str) -> tuple[int, int]:
+    try:
+        n, deg = spec.split(":")
+        n, deg = int(n), int(deg)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("use FRAME:DEGREES, e.g. 3:180") from exc
+    if deg % 90 or n < 1:
+        raise argparse.ArgumentTypeError("degrees must be a multiple of 90")
+    return n, deg % 360
+
+
+def parse_base(spec: str) -> tuple[float, float, float]:
+    try:
+        r, g, b = (float(v) for v in spec.split(","))
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("use R,G,B raw values, e.g. 52000,41000,22000") from exc
+    return r, g, b
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="filmscan",
+        description="Scan a film strip (colour/B&W negative or slide) with the Minolta Dimage "
+                    "Scan Dual III (SANE) and write positive JPEGs.")
+    p.add_argument("--version", action="version", version=__version__)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("scan", help="scan a strip (or process --from-pnm files)")
+    s.add_argument("outdir", type=Path, help="output directory for the JPEGs")
+    s.add_argument("--name", default="strip", help="file name prefix (default: strip)")
+
+    g = s.add_argument_group("scanning (needs the scanner)")
+    g.add_argument("--frames", default="6", type=parse_frames,
+                   help="N, or a list like 1-4 or 2,3,6 (default 6)")
+    g.add_argument("--device", help="SANE device name (default: scanimage's default)")
+    g.add_argument("--resolution", type=int, default=2820)
+    g.add_argument("--depth", choices=["auto", "16", "8"], default="auto",
+                   help="auto: 16 bit, 8 bit if the backend refuses 16 (default)")
+    g.add_argument("--no-autofocus", action="store_true")
+    g.add_argument("--timeout", type=float, default=900.0, help="seconds per frame")
+    g.add_argument("--scanimage", default="scanimage", help="path of scanimage")
+    g.add_argument("--keep-raw", action="store_true",
+                   help="keep the raw PNM scans in OUTDIR/raw")
+    g.add_argument("--dry-run", action="store_true",
+                   help="only print the scanimage commands")
+    g.add_argument("--from-pnm", nargs="+", type=Path, metavar="FILE",
+                   help="do not scan: develop these raw scanner PNM files "
+                        "(numbered 1.. in the given order)")
+
+    d = s.add_argument_group("development")
+    d.add_argument("--film", choices=["color-neg", "bw-neg", "slide"], default="color-neg",
+                   help="color-neg: colour negative (default); bw-neg: black "
+                        "and white negative (grey JPEG); slide: positive "
+                        "transparency (no inversion, no film base)")
+    d.add_argument("--dust", choices=["off"], default="off",
+                   help="dust removal (not implemented yet, only 'off')")
+    d.add_argument("--rotate", type=int, default=0, choices=[0, 90, 180, 270],
+                   help="extra clockwise rotation of all frames, after the fixed 90")
+    d.add_argument("--rotate-frame", action="append", type=parse_rotate_frame,
+                   default=[], metavar="N:DEG",
+                   help="extra rotation of frame N, e.g. 3:180 (repeatable)")
+    d.add_argument("--base", type=parse_base, metavar="R,G,B",
+                   help="film base as raw 16 bit values instead of estimating it "
+                        "(negatives only)")
+    d.add_argument("--base-percentile", type=float, default=99.0)
+    d.add_argument("--levels", choices=["strip", "frame"], default="strip",
+                   help="black/white levels from the whole strip (consistent "
+                        "colours, default) or per frame")
+    d.add_argument("--black-percentile", type=float, default=0.5)
+    d.add_argument("--white-percentile", type=float, default=99.5)
+    d.add_argument("--target-mid", type=float, default=0.45,
+                   help="mid-tone target 0..1 (default 0.45)")
+    tone = d.add_mutually_exclusive_group()
+    tone.add_argument("--no-auto-tone", action="store_true",
+                      help="no mid-tone adjustment (default for slides is off, "
+                           "for negatives on)")
+    tone.add_argument("--auto-tone", action="store_true",
+                      help="force the mid-tone adjustment (e.g. for slides)")
+    d.add_argument("--quality", type=int, default=92, help="JPEG quality")
+    return p
+
+
+def run_scan(args: argparse.Namespace, rawdir: Path,
+             log=lambda m: print(m, file=sys.stderr)) -> list[tuple[int, Path]]:
+    settings = ScanSettings(args.device, args.resolution, args.depth,
+                            not args.no_autofocus, args.timeout, args.scanimage)
+    got: list[tuple[int, Path]] = []
+    for n in args.frames:
+        out = rawdir / f"{args.name}_{n:02d}.pnm"
+        if args.dry_run:
+            depth = 8 if args.depth == "8" else 16
+            print(" ".join(build_command(settings, n, depth)), f"> {out}")
+            continue
+        log(f"frame {n}: scanning (autofocus + scan can take a minute or two)")
+        try:
+            depth = scan_frame(settings, n, out)
+        except ScanError as exc:
+            log(f"frame {n}: FAILED, skipped: {exc}")
+            continue
+        log(f"frame {n}: ok ({depth} bit)")
+        got.append((n, out))
+    return got
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    log = lambda m: print(m, file=sys.stderr)  # noqa: E731
+    opt = DevelopOptions(
+        extra_rotation=args.rotate, frame_rotation=dict(args.rotate_frame),
+        base=args.base, base_pct=args.base_percentile, levels_scope=args.levels,
+        low_pct=args.black_percentile, high_pct=args.white_percentile,
+        target_mid=args.target_mid, auto_tone=(False if args.no_auto_tone else True if args.auto_tone else None),
+        film=args.film,
+        quality=args.quality, dpi=args.resolution)
+
+    args.outdir.mkdir(parents=True, exist_ok=True)
+    tmp = None
+    try:
+        if args.from_pnm:
+            missing = [p for p in args.from_pnm if not p.is_file()]
+            if missing:
+                log(f"error: not found: {', '.join(map(str, missing))}")
+                return 2
+            inputs = list(enumerate(args.from_pnm, start=1))
+        else:
+            if args.keep_raw:
+                rawdir = args.outdir / "raw"
+                rawdir.mkdir(exist_ok=True)
+            else:
+                tmp = tempfile.mkdtemp(prefix="filmscan-")
+                rawdir = Path(tmp)
+            inputs = run_scan(args, rawdir, log)
+            if args.dry_run:
+                return 0
+            if not inputs:
+                log("error: no frame could be scanned")
+                return 1
+        files = develop_strip(inputs, args.outdir, args.name, opt, log)
+    except (ValueError, OSError) as exc:
+        log(f"error: {exc}")
+        return 1
+    finally:
+        if tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
+    log(f"done: {len(files)} JPEG(s) in {args.outdir}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
