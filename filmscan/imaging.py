@@ -106,6 +106,10 @@ def to_uint8(x: np.ndarray) -> np.ndarray:
     return np.clip(np.rint(x * 255.0), 0, 255).astype(np.uint8)
 
 
+def to_uint16(x: np.ndarray) -> np.ndarray:
+    return np.clip(np.rint(x * 65535.0), 0, 65535).astype(np.uint16)
+
+
 FILM_TYPES = ("color-neg", "bw-neg", "slide")
 
 
@@ -153,7 +157,12 @@ class DevelopParams:
 
 
 def develop(img: np.ndarray, p: DevelopParams) -> np.ndarray:
-    """float (h, w, 3) raw transmission, already rotated -> uint8 (h, w, 3).
+    """Like `develop_float`, but uint8 (h, w, 3)."""
+    return to_uint8(develop_float(img, p))
+
+
+def develop_float(img: np.ndarray, p: DevelopParams) -> np.ndarray:
+    """float (h, w, 3) raw transmission, already rotated -> float 0..1.
 
     For bw-neg all three output channels are equal.
     """
@@ -166,7 +175,7 @@ def develop(img: np.ndarray, p: DevelopParams) -> np.ndarray:
     auto = p.auto_tone if p.auto_tone is not None else p.film != "slide"
     if auto:
         x = x ** midtone_gamma(x, p.target_mid)
-    return to_uint8(x)
+    return x
 
 
 def srgb_encode(x: np.ndarray) -> np.ndarray:

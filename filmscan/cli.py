@@ -108,7 +108,11 @@ def build_parser() -> argparse.ArgumentParser:
                            "for negatives on)")
     tone.add_argument("--auto-tone", action="store_true",
                       help="force the mid-tone adjustment (e.g. for slides)")
-    d.add_argument("--quality", type=int, default=92, help="JPEG quality")
+    d.add_argument("--quality", type=int, default=95, choices=range(1, 101),
+                   metavar="1-100", help="JPEG quality (default 95)")
+    d.add_argument("--tiff16", action="store_true",
+                   help="also write an uncompressed 16 bit TIFF per frame "
+                        "(<name>_<nn>.tif; 16 bit grey for bw-neg)")
     return p
 
 
@@ -143,7 +147,7 @@ def main(argv: list[str] | None = None) -> int:
         low_pct=args.black_percentile, high_pct=args.white_percentile,
         target_mid=args.target_mid, auto_tone=(False if args.no_auto_tone else True if args.auto_tone else None),
         film=args.film,
-        quality=args.quality, dpi=args.resolution)
+        quality=args.quality, tiff16=args.tiff16, dpi=args.resolution)
 
     args.outdir.mkdir(parents=True, exist_ok=True)
     tmp = None

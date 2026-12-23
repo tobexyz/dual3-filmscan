@@ -103,3 +103,42 @@ def test_scan_mode_with_fake_scanner(fake_scanimage, tmp_path, capsys):
 def test_scan_without_scanimage(tmp_path):
     assert cli.main(["scan", str(tmp_path), "--frames", "1",
                      "--scanimage", str(tmp_path / "missing")]) == 1
+
+
+def _read_tiff16(path):
+    """Minimal reader for what write_tiff16 produces."""
+    import struct
+    b = path.read_bytes()
+    assert b[:4] == b"II*\x00"
+    (ifd,) = struct.unpack_from("<I", b, 4)
+    (n,) = struct.unpack_from("<H", b, ifd)
+    tags = {}
+    for i in range(n):
+        tag, typ, cnt, val = struct.unpack_from("<HHII", b, ifd + 2 + 12 * i)
+        tags[tag] = (typ, cnt, val)
+    w, h = tags[256][2], tags[257][2]
+    spp, off = tags[277][2], tags[273][2]
+    a = np.frombuffer(b, "<u2", count=w * h * spp, offset=off)
+    return tags, a.reshape(h, w, spp) if spp == 3 else a.reshape(h, w)
+
+
+def test_tiff16_output(neg_frames, tmp_path):
+    out = tmp_path / "o"
+    assert cli.main(["scan", str(out), "--tiff16", "--from-pnm", str(neg_frames[0])]) == 0
+    tags, a = _read_tiff16(out / "strip_01.tif")
+    assert a.shape == (96, 64, 3) and a.dtype == np.dtype("<u2")
+    assert a.max() > 255                      # real 16 bit values
+    assert tags[259][2] == 1 and tags[262][2] == 2
+    jpg = np.asarray(Image.open(out / "strip_01.jpg")).astype(int)
+    assert np.abs(a.astype(int) // 257 - jpg).mean() < 3   # same picture
+
+
+def test_tiff16_grey(neg_frames, tmp_path):
+    out = tmp_path / "o"
+    cli.main(["scan", str(out), "--film", "bw-neg", "--tiff16", "--from-pnm", str(neg_frames[0])])
+    tags, a = _read_tiff16(out / "strip_01.tif")
+    assert a.shape == (96, 64) and tags[262][2] == 1
+
+
+def test_default_jpeg_quality_is_95():
+    assert cli.build_parser().parse_args(["scan", "x"]).quality == 95

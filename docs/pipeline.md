@@ -19,7 +19,8 @@ All steps in `filmscan/imaging.py` and `filmscan/pipeline.py`.
    is kept; slides are then sRGB-encoded (transmission is linear light).
 6. **Mid-tone**: an exponent moves the median luma to a target (0.45).
    Default on for negatives, off for slides (`--auto-tone`, `--no-auto-tone`).
-7. **JPEG** with sRGB profile, 2820 dpi in the header.
+7. **Output**: JPEG (quality 95, sRGB profile, 2820 dpi in the header) and
+   optionally (`--tiff16`) a 16 bit TIFF made from the same tone-mapped data.
 
 Difference to `tools/dual3-negative.sh` in the SANE fork: that script stretches
 every channel of every image on its own, which colours images with a colour

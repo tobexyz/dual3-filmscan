@@ -10,6 +10,7 @@ from PIL import Image
 
 from . import imaging
 from .pnm import read_pnm
+from .tiff import write_tiff16
 
 SUBSAMPLE = 8
 
@@ -26,7 +27,8 @@ class DevelopOptions:
     high_pct: float = 99.5
     target_mid: float = 0.45
     auto_tone: bool | None = None   # None: on for negatives, off for slides
-    quality: int = 92
+    quality: int = 95
+    tiff16: bool = False                         # also write 16 bit TIFFs
     dpi: int = 2820
 
 
@@ -113,9 +115,14 @@ def develop_strip(inputs: list[tuple[int, Path]], outdir: Path, prefix: str,
         turns = frame_turns(n, opt)
         if turns:
             img = imaging.rotate(img, turns)
-        rgb = imaging.develop(img, params)
+        x = imaging.develop_float(img, params)
+        rgb = imaging.to_uint8(x)
+        grey = opt.film == "bw-neg"
+        if opt.tiff16:
+            write_tiff16(outdir / f"{prefix}_{n:02d}.tif", imaging.to_uint16(x),
+                         opt.dpi, grey, _srgb_icc())
         out = outdir / f"{prefix}_{n:02d}.jpg"
-        save_jpeg(rgb, out, opt.quality, opt.dpi, grey=opt.film == "bw-neg")
+        save_jpeg(rgb, out, opt.quality, opt.dpi, grey=grey)
         log(f"frame {n}: {out}")
         written.append(out)
     return written

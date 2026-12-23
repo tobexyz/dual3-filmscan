@@ -53,8 +53,11 @@ scanimage --format=pnm --mode Color --depth 16 --resolution 2820 --frame 3 > t0.
 filmscan scan out/ --from-pnm t0.pnm
 ```
 
-Output: `out/<name>_<nn>.jpg` (JPEG quality 92, 4:4:4, sRGB profile, B&W as
-single channel). The raw PNM files stay in `out/raw/` with `--keep-raw`;
+Output: `out/<name>_<nn>.jpg` (default JPEG quality 95, set with
+`--quality 1-100`; 4:4:4, sRGB profile, B&W as single channel). Add `--tiff16`
+for an additional uncompressed 16 bit TIFF per frame (`<name>_<nn>.tif`, RGB,
+or grey for `bw-neg`, sRGB profile embedded when available): that is the
+archive format, since JPEG is only 8 bit. The raw PNM files stay in `out/raw/` with `--keep-raw`;
 otherwise they are deleted after developing.
 
 Film types (`--film`): `color-neg` (default), `bw-neg`, `slide`. Orientation
