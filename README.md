@@ -1,0 +1,94 @@
+# dual3-filmscan
+
+Scan a whole film strip with the Minolta Dimage Scan Dual III on Linux and get
+positive JPEGs: one command, all frames, autofocus, rotation, negative
+inversion and automatic levels.
+
+It is a thin Python layer on top of SANE: the scanner is driven by
+`scanimage` using the Dual III support in the `avision` backend
+(<https://github.com/tobexyz/sane-backend-dual3>, branch `dual-iii`). This
+program does not know the USB protocol.
+
+**Status: prototype (phase 1).** The image processing is covered by unit tests
+(synthetic images, no hardware). The scanning path has *not* been run against a
+real scanner by the author of this code; see "What is untested".
+
+## Install
+
+You need Python 3.11+, the Dual III backend (build it from the branch above, see
+its documentation for firmware and calibration) and `scanimage` using it.
+
+```sh
+git clone https://github.com/tobexyz/dual3-filmscan
+cd dual3-filmscan
+python3 -m venv .venv && . .venv/bin/activate
+pip install -e '.[test]'
+```
+
+Dependencies are pinned exactly (`numpy`, `Pillow`). No OpenCV yet (it comes
+with dust removal in a later phase).
+
+## Use
+
+Before scanning: scanner powered on with firmware loaded and calibrated (empty
+holder), then the film holder inserted. Check that `scanimage -L` lists the
+scanner.
+
+```sh
+# scan 6 frames of a colour negative strip at 2820 dpi, autofocus on
+filmscan scan out/ --frames 6 --name roll01
+
+# keep the raw 16 bit scans for re-developing later
+filmscan scan out/ --keep-raw
+
+# black and white negative / slide
+filmscan scan out/ --film bw-neg
+filmscan scan out/ --film slide
+
+# show what would be run, without a scanner
+filmscan scan out/ --dry-run
+
+# develop existing raw scans (no scanner needed), e.g. from scanimage
+scanimage --format=pnm --mode Color --depth 16 --resolution 2820 --frame 3 > t0.pnm
+filmscan scan out/ --from-pnm t0.pnm
+```
+
+Output: `out/<name>_<nn>.jpg` (JPEG quality 92, 4:4:4, sRGB profile, B&W as
+single channel). The raw PNM files stay in `out/raw/` with `--keep-raw`;
+otherwise they are deleted after developing.
+
+Film types (`--film`): `color-neg` (default), `bw-neg`, `slide`. Orientation
+is manual: all frames get the fixed 90 degree clockwise turn that the holder
+needs; add `--rotate 180` for all frames or `--rotate-frame 3:90` for one.
+
+A frame that fails to scan is reported and skipped; the others continue.
+`filmscan scan --help` lists all options.
+
+## What is untested
+
+Everything that needs the scanner:
+
+* `scanimage` option names and values (`--frame` is assumed to count from 1,
+  `--autofocus=yes`, `--depth 16`), whether the backend accepts 16 bit at
+  2820 dpi (`--depth auto` falls back to 8 bit if the error mentions depth),
+  the time and timeout per frame (default 900 s), and behaviour after the last
+  frame.
+* The film base estimate on real film (see `docs/pipeline.md`): it assumes the
+  scan window shows some unexposed or thin film. If the colours look wrong, give
+  the base manually with `--base R,G,B` (raw 16 bit values of an unexposed area).
+* Slides and black and white film: processing follows the usual maths but was
+  only tested with synthetic images.
+
+Not implemented yet: dust and scratch removal (`--dust` accepts only `off`),
+sharpening, automatic orientation, GUI. See `docs/pipeline.md`.
+
+## Tests
+
+```sh
+python -m pytest
+```
+
+## Legal
+
+GPL-3.0-or-later, see `LICENSE`. This repository must never contain the
+scanner firmware (`DS_Dual3.BIN`), USB captures or personal scans.
