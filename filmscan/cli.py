@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 
 from . import __version__
+from .numbering import assign_numbers
 from .pipeline import DevelopOptions, develop_strip
 from .scan import ScanError, ScanSettings, build_command, scan_frame
 
@@ -59,7 +60,14 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("scan", help="scan a strip (or process --from-pnm files)")
     s.add_argument("outdir", type=Path, help="output directory for the JPEGs")
-    s.add_argument("--name", default="strip", help="file name prefix (default: strip)")
+    s.add_argument("--name", "--prefix", dest="name", default="strip",
+                   help="file name prefix: <prefix>_<nn>.jpg (default: strip)")
+    s.add_argument("--start", type=int, metavar="N", default=None,
+                   help="number of the first frame in the file names; default: "
+                        "continue after the highest existing <prefix>_<nn> in "
+                        "OUTDIR (1 for an empty folder)")
+    s.add_argument("--overwrite", action="store_true",
+                   help="allow replacing existing files (never silent otherwise)")
 
     g = s.add_argument_group("scanning (needs the scanner)")
     g.add_argument("--frames", default="6", type=parse_frames,
@@ -118,7 +126,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def run_scan(args: argparse.Namespace, rawdir: Path,
              log=lambda m: print(m, file=sys.stderr),
-             cancelled=lambda: False) -> list[tuple[int, Path]]:
+             cancelled=lambda: False,
+             numbers: dict[int, int] | None = None) -> list[tuple[int, Path]]:
     settings = ScanSettings(args.device, args.resolution, args.depth,
                             not args.no_autofocus, args.timeout, args.scanimage)
     got: list[tuple[int, Path]] = []
@@ -126,7 +135,7 @@ def run_scan(args: argparse.Namespace, rawdir: Path,
         if cancelled():
             log("cancelled")
             break
-        out = rawdir / f"{args.name}_{n:02d}.pnm"
+        out = rawdir / f"{args.name}_{(numbers or {}).get(n, n):02d}.pnm"
         if args.dry_run:
             depth = 8 if args.depth == "8" else 16
             print(" ".join(build_command(settings, n, depth)), f"> {out}")
@@ -161,6 +170,10 @@ def main(argv: list[str] | None = None) -> int:
     args.outdir.mkdir(parents=True, exist_ok=True)
     tmp = None
     try:
+        planned = (list(range(1, len(args.from_pnm) + 1)) if args.from_pnm
+                   else args.frames)
+        numbers = assign_numbers(planned, args.outdir, args.name, args.start,
+                                 args.overwrite)
         if args.from_pnm:
             missing = [p for p in args.from_pnm if not p.is_file()]
             if missing:
@@ -174,13 +187,13 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 tmp = tempfile.mkdtemp(prefix="filmscan-")
                 rawdir = Path(tmp)
-            inputs = run_scan(args, rawdir, log)
+            inputs = run_scan(args, rawdir, log, numbers=numbers)
             if args.dry_run:
                 return 0
             if not inputs:
                 log("error: no frame could be scanned")
                 return 1
-        files = develop_strip(inputs, args.outdir, args.name, opt, log)
+        files = develop_strip(inputs, args.outdir, args.name, opt, log, numbers)
     except (ValueError, OSError) as exc:
         log(f"error: {exc}")
         return 1

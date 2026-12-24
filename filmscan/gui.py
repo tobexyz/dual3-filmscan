@@ -43,6 +43,8 @@ class App(ttk.Frame):
         self.frames = tk.StringVar(value="6")
         self.outdir = tk.StringVar(value=str(Path.home() / "filmscan"))
         self.name = tk.StringVar(value="strip")
+        self.start = tk.StringVar(value="")
+        self.overwrite = tk.BooleanVar(value=False)
         self.quality = tk.IntVar(value=95)
         self.keep_raw = tk.BooleanVar(value=False)
         self.tiff16 = tk.BooleanVar(value=False)
@@ -65,7 +67,7 @@ class App(ttk.Frame):
         ttk.Entry(f, textvariable=self.outdir, width=48).grid(
             row=r, column=1, columnspan=3, sticky="we")
         ttk.Button(f, text="Browse…", command=self._browse).grid(row=r, column=4)
-        ttk.Label(f, text="Name").grid(row=r, column=5, sticky="e")
+        ttk.Label(f, text="Prefix").grid(row=r, column=5, sticky="e")
         ttk.Entry(f, textvariable=self.name, width=10).grid(row=r, column=6)
         r += 1
         ttk.Checkbutton(f, text="Keep raw scans", variable=self.keep_raw).grid(
@@ -73,7 +75,12 @@ class App(ttk.Frame):
         ttk.Checkbutton(f, text="Also 16 bit TIFF", variable=self.tiff16).grid(
             row=r, column=1, sticky="w")
         ttk.Checkbutton(f, text="Autofocus", variable=self.autofocus).grid(
-            row=r, column=2, columnspan=2, sticky="w")
+            row=r, column=2, sticky="w")
+        ttk.Label(f, text="First number (empty = continue)").grid(
+            row=r, column=3, columnspan=2, sticky="e")
+        ttk.Entry(f, textvariable=self.start, width=6).grid(row=r, column=5)
+        ttk.Checkbutton(f, text="Overwrite", variable=self.overwrite).grid(
+            row=r, column=6, sticky="w")
 
         b = ttk.Frame(self)
         b.pack(fill="x", pady=6)
@@ -160,6 +167,10 @@ class App(ttk.Frame):
     def _extra_args(self) -> list[str]:
         a = ["--film", FILMS[self.film.get()], "--frames", self.frames.get(),
              "--quality", str(self.quality.get()), "--name", self.name.get()]
+        if self.start.get().strip():
+            a += ["--start", self.start.get().strip()]
+        if self.overwrite.get():
+            a.append("--overwrite")
         if self.keep_raw.get():
             a.append("--keep-raw")
         if self.tiff16.get():

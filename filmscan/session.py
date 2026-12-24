@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Callable
 
 from .cli import build_parser, develop_options, run_scan
+from .numbering import assign_numbers
 from .pipeline import DevelopOptions, develop_strip
 
 Log = Callable[[str], None]
@@ -89,14 +90,17 @@ class Session:
     def save(self, outdir: Path, name: str | None = None,
              log: Log = lambda m: None) -> list[Path]:
         """Final develop with the chosen quality/TIFF/rotation into `outdir`."""
+        prefix = name or self.args.name
+        numbers = assign_numbers([n for n, _ in self.inputs], outdir, prefix,
+                                 self.args.start, self.args.overwrite)
         outdir.mkdir(parents=True, exist_ok=True)
-        files = develop_strip(self.inputs, outdir, name or self.args.name,
-                              self._options(None), log)
+        files = develop_strip(self.inputs, outdir, prefix,
+                              self._options(None), log, numbers)
         if self.args.keep_raw:
             raw = outdir / "raw"
             raw.mkdir(exist_ok=True)
-            for _, p in self.inputs:
-                shutil.copy2(p, raw / p.name)
+            for n, p in self.inputs:
+                shutil.copy2(p, raw / f"{prefix}_{numbers[n]:02d}.pnm")
         return files
 
     def close(self) -> None:

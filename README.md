@@ -53,6 +53,16 @@ scanimage --format=pnm --mode Color --depth 16 --resolution 2820 --frame 3 > t0.
 filmscan scan out/ --from-pnm t0.pnm
 ```
 
+Numbering: `--name PREFIX` (alias `--prefix`) sets the file name prefix. By
+default the numbers continue after the highest existing `<prefix>_<nn>` (JPEG,
+TIFF or raw PNM, also in `out/raw/`), so the next strip does not overwrite the
+last one. `--start N` sets the first number explicitly; frames are numbered
+consecutively from there. Existing files are never replaced silently: a clash
+is an error unless `--overwrite` is given. (`--rotate-frame` still refers to
+the position in the strip, 1..N.) In the GUI: *Prefix*, *First number* (empty
+= continue) and *Overwrite*; each Save is numbered anew, so saving the same
+strip twice produces a second set of files.
+
 Output: `out/<name>_<nn>.jpg` (default JPEG quality 95, set with
 `--quality 1-100`; 4:4:4, sRGB profile, B&W as single channel). Add `--tiff16`
 for an additional uncompressed 16 bit TIFF per frame (`<name>_<nn>.tif`, RGB,
