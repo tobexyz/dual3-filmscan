@@ -1,0 +1,341 @@
+"""Qt (PySide6) front end for filmscan.
+
+Same features as the Tk fallback (gui_tk): all logic is in `session`; this
+module builds widgets and runs the work in a background thread. Qt widgets
+are only touched from the GUI thread: the worker talks to it via signals.
+"""
+from __future__ import annotations
+
+import sys
+import threading
+from pathlib import Path
+from typing import Callable
+
+from PySide6.QtCore import QObject, QSize, Qt, Signal
+from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtWidgets import (
+    QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox,
+    QHBoxLayout, QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem,
+    QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
+    QSizePolicy, QSpinBox, QSplitter, QVBoxLayout, QWidget)
+
+from .guicommon import FILMS, scan_args
+from .session import Session
+
+THUMB = 150
+
+
+class Worker(QObject):
+    """Runs `work` in a thread; reports through signals (queued to the GUI)."""
+    log = Signal(str)
+    finished = Signal()
+    failed = Signal(str)
+
+    def start(self, work: Callable[[], None]) -> None:
+        def target() -> None:
+            try:
+                work()
+            except Exception as exc:  # shown to the user, not swallowed
+                self.failed.emit(str(exc))
+            else:
+                self.finished.emit()
+        threading.Thread(target=target, daemon=True).start()
+
+
+class PreviewLabel(QLabel):
+    """Shows a pixmap scaled to the available space, keeping the aspect."""
+
+    def __init__(self) -> None:
+        super().__init__("Scan a strip or open raw PNM files.")
+        self._pix: QPixmap | None = None
+        self.setAlignment(Qt.AlignCenter)
+        self.setMinimumSize(320, 320)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+
+    def set_pixmap(self, pix: QPixmap | None) -> None:
+        self._pix = pix
+        self._rescale()
+
+    def _rescale(self) -> None:
+        if self._pix is None or self._pix.isNull():
+            self.setPixmap(QPixmap())
+            return
+        self.setPixmap(self._pix.scaled(self.size(), Qt.KeepAspectRatio,
+                                        Qt.SmoothTransformation))
+
+    def resizeEvent(self, ev) -> None:  # noqa: N802
+        super().resizeEvent(ev)
+        self._rescale()
+
+
+class MainWindow(QMainWindow):
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("filmscan — Minolta Dimage Scan Dual III")
+        self.session = Session()
+        self.busy = False
+        self.cancel = threading.Event()
+        self.pnm_files: list[str] = []
+        self.pixmaps: dict[int, QPixmap] = {}
+        self._build()
+        self.resize(1100, 760)
+
+    # -- widgets ---------------------------------------------------------
+    def _build(self) -> None:
+        self.film = QComboBox()
+        self.film.addItems(list(FILMS))
+        self.frames = QLineEdit("6")
+        self.frames.setToolTip("N, or a list like 1-4 or 2,5")
+        self.outdir = QLineEdit(str(Path.home() / "filmscan"))
+        browse = QPushButton("Browse…")
+        browse.clicked.connect(self._browse)
+        out_row = QHBoxLayout()
+        out_row.addWidget(self.outdir)
+        out_row.addWidget(browse)
+        self.prefix = QLineEdit("strip")
+        self.start = QLineEdit()
+        self.start.setPlaceholderText("continue after existing files")
+        self.quality = QSpinBox()
+        self.quality.setRange(1, 100)
+        self.quality.setValue(95)
+        self.keep_raw = QCheckBox("Keep raw scans")
+        self.tiff16 = QCheckBox("Also write 16 bit TIFF")
+        self.autofocus = QCheckBox("Autofocus")
+        self.autofocus.setChecked(True)
+        self.overwrite = QCheckBox("Allow overwriting existing files")
+
+        form = QFormLayout()
+        form.addRow("Film", self.film)
+        form.addRow("Frames", self.frames)
+        form.addRow("Output folder", out_row)
+        form.addRow("File prefix", self.prefix)
+        form.addRow("First number", self.start)
+        form.addRow("JPEG quality", self.quality)
+        form.addRow(self.keep_raw)
+        form.addRow(self.tiff16)
+        form.addRow(self.autofocus)
+        form.addRow(self.overwrite)
+        box = QGroupBox("Settings")
+        box.setLayout(form)
+
+        self.btn_scan = QPushButton("Scan strip")
+        self.btn_scan.clicked.connect(self._scan)
+        self.btn_load = QPushButton("Open raw PNM files…")
+        self.btn_load.clicked.connect(self._load)
+        self.btn_cancel = QPushButton("Cancel")
+        self.btn_cancel.setEnabled(False)
+        self.btn_cancel.clicked.connect(self.cancel.set)
+        self.btn_save = QPushButton("Save JPEGs")
+        self.btn_save.setEnabled(False)
+        self.btn_save.setDefault(True)
+        self.btn_save.clicked.connect(self._save)
+
+        left = QVBoxLayout()
+        left.addWidget(box)
+        for b in (self.btn_scan, self.btn_load, self.btn_cancel, self.btn_save):
+            left.addWidget(b)
+        left.addStretch(1)
+        left_w = QWidget()
+        left_w.setLayout(left)
+        left_w.setMaximumWidth(380)
+
+        # preview + rotate buttons + thumbnail strip
+        self.preview = PreviewLabel()
+        self.preview.setStyleSheet("background:#1e1e1e; color:#aaa; border-radius:6px;")
+        self.rot_btns = []
+        rot = QHBoxLayout()
+        for text, deg in (("⟲ 90°", 270), ("⟳ 90°", 90), ("180°", 180)):
+            b = QPushButton(text)
+            b.setEnabled(False)
+            b.clicked.connect(lambda _=False, d=deg: self._rotate_selected(d))
+            rot.addWidget(b)
+            self.rot_btns.append(b)
+        rot.addStretch(1)
+        self.frame_label = QLabel("")
+        rot.addWidget(self.frame_label)
+
+        self.thumbs = QListWidget()
+        self.thumbs.setViewMode(QListView.IconMode)
+        self.thumbs.setFlow(QListView.LeftToRight)
+        self.thumbs.setWrapping(False)
+        self.thumbs.setMovement(QListView.Static)
+        self.thumbs.setIconSize(QSize(THUMB, THUMB))
+        self.thumbs.setSpacing(6)
+        self.thumbs.setFixedHeight(THUMB + 50)
+        self.thumbs.currentRowChanged.connect(self._select)
+
+        right = QVBoxLayout()
+        right.addWidget(self.preview, 1)
+        right.addLayout(rot)
+        right.addWidget(self.thumbs)
+        right_w = QWidget()
+        right_w.setLayout(right)
+
+        top = QSplitter()
+        top.addWidget(left_w)
+        top.addWidget(right_w)
+        top.setStretchFactor(1, 1)
+
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 1)
+        self.progress.setTextVisible(False)
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setMaximumHeight(120)
+
+        central = QWidget()
+        lay = QVBoxLayout(central)
+        lay.addWidget(top, 1)
+        lay.addWidget(self.progress)
+        lay.addWidget(self.log)
+        self.setCentralWidget(central)
+        self.statusBar().showMessage("Ready.")
+
+        self.worker = Worker()
+        self.worker.log.connect(self._append)
+        self.worker.failed.connect(self._error)
+        self.worker.finished.connect(self._finish)
+        self._done: Callable[[], None] = lambda: None
+
+    # -- helpers ---------------------------------------------------------
+    def _append(self, msg: str) -> None:
+        self.log.appendPlainText(msg)
+        self.statusBar().showMessage(msg)
+
+    def _error(self, msg: str) -> None:
+        self._append(f"error: {msg}")
+        self._set_busy(False)
+        QMessageBox.critical(self, "filmscan", msg)
+
+    def _browse(self) -> None:
+        d = QFileDialog.getExistingDirectory(self, "Output folder", self.outdir.text())
+        if d:
+            self.outdir.setText(d)
+
+    def _set_busy(self, busy: bool) -> None:
+        self.busy = busy
+        for w in (self.btn_scan, self.btn_load):
+            w.setEnabled(not busy)
+        self.btn_cancel.setEnabled(busy)
+        self.btn_save.setEnabled(not busy and bool(self.session.inputs))
+        for b in self.rot_btns:
+            b.setEnabled(not busy and self.thumbs.currentRow() >= 0)
+        self.progress.setRange(0, 0 if busy else 1)
+
+    def _run(self, work: Callable[[], None], done: Callable[[], None]) -> None:
+        self._set_busy(True)
+        self.cancel.clear()
+        self._done = done
+        self.worker.start(work)
+
+    def _finish(self) -> None:
+        self._set_busy(False)
+        self._done()
+
+    def _extra_args(self) -> list[str]:
+        return scan_args(self.film.currentText(), self.frames.text(),
+                         self.quality.value(), self.prefix.text(), self.start.text(),
+                         self.overwrite.isChecked(), self.keep_raw.isChecked(),
+                         self.tiff16.isChecked(), self.autofocus.isChecked(),
+                         self.pnm_files)
+
+    # -- actions ---------------------------------------------------------
+    def _scan(self) -> None:
+        self.pnm_files = []
+        self._acquire()
+
+    def _load(self) -> None:
+        files, _ = QFileDialog.getOpenFileNames(
+            self, "Raw scanner PNM files (frame order)", "",
+            "PNM (*.pnm *.ppm);;All files (*)")
+        if files:
+            self.pnm_files = list(files)
+            self._acquire()
+
+    def _acquire(self) -> None:
+        extra = self._extra_args()
+        sig = self.worker.log
+
+        def work() -> None:
+            self.session.acquire(extra, sig.emit, self.cancel.is_set)
+            sig.emit("developing preview…")
+            self.session.preview(sig.emit)
+
+        self._run(work, self._show_thumbs)
+
+    def _redevelop(self) -> None:
+        extra = self._extra_args()
+        sig = self.worker.log
+
+        def work() -> None:
+            self.session.set_options(extra)
+            self.session.preview(sig.emit)
+
+        self._run(work, self._show_thumbs)
+
+    def _show_thumbs(self) -> None:
+        keep = max(self.thumbs.currentRow(), 0)
+        self.thumbs.blockSignals(True)
+        self.thumbs.clear()
+        self.pixmaps = {}
+        for n, path in self.session.previews.items():
+            pix = QPixmap(str(path))
+            self.pixmaps[n] = pix
+            item = QListWidgetItem(QIcon(pix.scaled(
+                THUMB, THUMB, Qt.KeepAspectRatio, Qt.SmoothTransformation)),
+                f"Frame {n}")
+            item.setData(Qt.UserRole, n)
+            item.setTextAlignment(Qt.AlignHCenter)
+            self.thumbs.addItem(item)
+        self.thumbs.blockSignals(False)
+        if self.thumbs.count():
+            self.thumbs.setCurrentRow(min(keep, self.thumbs.count() - 1))
+        self._append(f"{len(self.pixmaps)} frame(s) ready — rotate if needed, then save.")
+        self._set_busy(False)
+
+    def _current_frame(self) -> int | None:
+        item = self.thumbs.currentItem()
+        return item.data(Qt.UserRole) if item else None
+
+    def _select(self, _row: int) -> None:
+        n = self._current_frame()
+        self.preview.set_pixmap(self.pixmaps.get(n) if n is not None else None)
+        self.frame_label.setText(f"Frame {n}" if n is not None else "")
+        for b in self.rot_btns:
+            b.setEnabled(not self.busy and n is not None)
+
+    def _rotate_selected(self, degrees: int) -> None:
+        n = self._current_frame()
+        if self.busy or n is None:
+            return
+        self.session.rotate(n, degrees)
+        self._redevelop()
+
+    def _save(self) -> None:
+        out = Path(self.outdir.text()).expanduser()
+        extra = self._extra_args()
+        name = self.prefix.text()
+        sig = self.worker.log
+
+        def work() -> None:
+            self.session.set_options(extra)
+            files = self.session.save(out, name, sig.emit)
+            sig.emit(f"saved {len(files)} JPEG(s) to {out}")
+
+        self._run(work, lambda: None)
+
+    def closeEvent(self, ev) -> None:  # noqa: N802
+        self.session.close()
+        super().closeEvent(ev)
+
+
+def main(argv: list[str] | None = None) -> int:
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    app.setStyle("Fusion")
+    win = MainWindow()
+    win.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
