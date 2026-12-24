@@ -27,7 +27,7 @@ def _pump(app, root, until, steps=300):
 
 def test_gui_loads_pnm_rotates_and_saves(root, neg_frames, tmp_path):
     from tkinter import messagebox
-    from filmscan.gui import App
+    from filmscan.gui_tk import App
     errors = []
     messagebox.showerror = lambda t, m: errors.append(m)
     app = App(root)

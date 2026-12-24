@@ -80,15 +80,20 @@ A frame that fails to scan is reported and skipped; the others continue.
 ## GUI
 
 ```sh
-sudo apt install python3-tk      # Tk is not part of every Python install
+pip install -e '.[qt]'           # PySide6 (Qt 6), the default GUI
 filmscan-gui                     # or: python -m filmscan.gui
 ```
+
+`filmscan-gui` starts the Qt GUI when PySide6 is installed and otherwise falls
+back to a Tk GUI (needs the distro package `python3-tk`, e.g. `sudo apt
+install python3-tk`). `--qt` / `--tk` force one of them.
 
 Pick film type, frames, output folder, quality and the optional raw/TIFF
 output, then **Scan strip** (needs the scanner) or **Open raw PNM files…**
 (no scanner needed). The frames are developed and shown as thumbnails; turn a
 frame with the rotate buttons (the preview is re-developed), then **Save
-JPEGs**. The GUI calls the same code as the command line (`filmscan/session.py`
+JPEGs**. Qt shows a large preview of the selected frame plus a thumbnail strip; both
+GUIs have the same features. The GUI calls the same code as the command line (`filmscan/session.py`
 on top of `cli.run_scan` and `pipeline.develop_strip`), so results are
 identical to `filmscan scan` with the same options. Cancel stops after the
 current frame. Changing film type or quality after scanning re-develops the
@@ -97,7 +102,8 @@ raw scans on the next rotate/save, without scanning again.
 ## What is untested
 
 Everything that needs the scanner (the GUI's *Scan strip* button included; the
-GUI was only exercised with raw PNM files, under a virtual X server):
+GUIs were only exercised with raw PNM files, headless: Qt with
+`QT_QPA_PLATFORM=offscreen`, Tk under a virtual X server):
 
 * `scanimage` option names and values (`--frame` is assumed to count from 1,
   `--autofocus=yes`, `--depth 16`), whether the backend accepts 16 bit at
@@ -117,7 +123,8 @@ sharpening, automatic orientation. See `docs/pipeline.md`.
 
 ```sh
 python -m pytest              # the GUI test is skipped without tkinter/display
-xvfb-run -a python -m pytest  # runs it headless
+xvfb-run -a python -m pytest  # runs the Tk test headless
+QT_QPA_PLATFORM=offscreen python -m pytest  # Qt tests (need the qt extra)
 ```
 
 ## Legal
