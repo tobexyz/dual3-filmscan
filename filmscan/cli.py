@@ -117,11 +117,15 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def run_scan(args: argparse.Namespace, rawdir: Path,
-             log=lambda m: print(m, file=sys.stderr)) -> list[tuple[int, Path]]:
+             log=lambda m: print(m, file=sys.stderr),
+             cancelled=lambda: False) -> list[tuple[int, Path]]:
     settings = ScanSettings(args.device, args.resolution, args.depth,
                             not args.no_autofocus, args.timeout, args.scanimage)
     got: list[tuple[int, Path]] = []
     for n in args.frames:
+        if cancelled():
+            log("cancelled")
+            break
         out = rawdir / f"{args.name}_{n:02d}.pnm"
         if args.dry_run:
             depth = 8 if args.depth == "8" else 16
@@ -138,16 +142,21 @@ def run_scan(args: argparse.Namespace, rawdir: Path,
     return got
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-    log = lambda m: print(m, file=sys.stderr)  # noqa: E731
-    opt = DevelopOptions(
+def develop_options(args: argparse.Namespace) -> DevelopOptions:
+    """DevelopOptions from parsed `scan` arguments (shared with the GUI)."""
+    return DevelopOptions(
         extra_rotation=args.rotate, frame_rotation=dict(args.rotate_frame),
         base=args.base, base_pct=args.base_percentile, levels_scope=args.levels,
         low_pct=args.black_percentile, high_pct=args.white_percentile,
         target_mid=args.target_mid, auto_tone=(False if args.no_auto_tone else True if args.auto_tone else None),
         film=args.film,
         quality=args.quality, tiff16=args.tiff16, dpi=args.resolution)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    log = lambda m: print(m, file=sys.stderr)  # noqa: E731
+    opt = develop_options(args)
 
     args.outdir.mkdir(parents=True, exist_ok=True)
     tmp = None
