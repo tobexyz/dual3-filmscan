@@ -19,6 +19,7 @@ test = ["pytest==9.1.1"]
 
 [project.scripts]
 filmscan = "filmscan.cli:main"
+filmscan-gui = "filmscan.gui:main"
 
 [tool.setuptools]
 packages = ["filmscan"]

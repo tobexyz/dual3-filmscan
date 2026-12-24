@@ -1,0 +1,258 @@
+"""Tk front end for filmscan: scan or load, check thumbnails, rotate, save.
+
+Tkinter ships with Python (no extra install beyond the distribution's
+python3-tk package) and is GPL compatible. All logic lives in `session`;
+this module only builds widgets and runs the work in a background thread.
+"""
+from __future__ import annotations
+
+import queue
+import sys
+import threading
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+from typing import Callable
+
+from PIL import Image, ImageTk
+
+from .session import Session
+
+THUMB = 240
+FILMS = {"Colour negative": "color-neg", "B&W negative": "bw-neg", "Slide": "slide"}
+
+
+class App(ttk.Frame):
+    def __init__(self, master: tk.Tk) -> None:
+        super().__init__(master, padding=8)
+        self.master = master
+        self.session = Session()
+        self.q: queue.Queue[Callable[[], None]] = queue.Queue()
+        self.busy = False
+        self.cancel = threading.Event()
+        self.pnm_files: list[str] = []
+        self.photos: list[ImageTk.PhotoImage] = []
+        self.pack(fill="both", expand=True)
+        self._build()
+        master.protocol("WM_DELETE_WINDOW", self._close)
+        self.after(100, self._poll)
+
+    # -- widgets ---------------------------------------------------------
+    def _build(self) -> None:
+        self.film = tk.StringVar(value="Colour negative")
+        self.frames = tk.StringVar(value="6")
+        self.outdir = tk.StringVar(value=str(Path.home() / "filmscan"))
+        self.name = tk.StringVar(value="strip")
+        self.quality = tk.IntVar(value=95)
+        self.keep_raw = tk.BooleanVar(value=False)
+        self.tiff16 = tk.BooleanVar(value=False)
+        self.autofocus = tk.BooleanVar(value=True)
+        self.status = tk.StringVar(value="Ready.")
+
+        f = ttk.LabelFrame(self, text="Settings", padding=6)
+        f.pack(fill="x")
+        r = 0
+        ttk.Label(f, text="Film").grid(row=r, column=0, sticky="w")
+        ttk.Combobox(f, textvariable=self.film, values=list(FILMS), state="readonly",
+                     width=16).grid(row=r, column=1, sticky="w")
+        ttk.Label(f, text="Frames (N, 1-4, 2,5)").grid(row=r, column=2, padx=(12, 0))
+        ttk.Entry(f, textvariable=self.frames, width=10).grid(row=r, column=3)
+        ttk.Label(f, text="JPEG quality").grid(row=r, column=4, padx=(12, 0))
+        ttk.Spinbox(f, from_=1, to=100, textvariable=self.quality,
+                    width=5).grid(row=r, column=5)
+        r += 1
+        ttk.Label(f, text="Output folder").grid(row=r, column=0, sticky="w")
+        ttk.Entry(f, textvariable=self.outdir, width=48).grid(
+            row=r, column=1, columnspan=3, sticky="we")
+        ttk.Button(f, text="Browse…", command=self._browse).grid(row=r, column=4)
+        ttk.Label(f, text="Name").grid(row=r, column=5, sticky="e")
+        ttk.Entry(f, textvariable=self.name, width=10).grid(row=r, column=6)
+        r += 1
+        ttk.Checkbutton(f, text="Keep raw scans", variable=self.keep_raw).grid(
+            row=r, column=0, sticky="w")
+        ttk.Checkbutton(f, text="Also 16 bit TIFF", variable=self.tiff16).grid(
+            row=r, column=1, sticky="w")
+        ttk.Checkbutton(f, text="Autofocus", variable=self.autofocus).grid(
+            row=r, column=2, columnspan=2, sticky="w")
+
+        b = ttk.Frame(self)
+        b.pack(fill="x", pady=6)
+        self.btn_scan = ttk.Button(b, text="Scan strip", command=self._scan)
+        self.btn_scan.pack(side="left")
+        self.btn_load = ttk.Button(b, text="Open raw PNM files…", command=self._load)
+        self.btn_load.pack(side="left", padx=6)
+        self.btn_cancel = ttk.Button(b, text="Cancel", command=self.cancel.set,
+                                     state="disabled")
+        self.btn_cancel.pack(side="left")
+        self.btn_save = ttk.Button(b, text="Save JPEGs", command=self._save,
+                                   state="disabled")
+        self.btn_save.pack(side="right")
+
+        self.canvas = tk.Canvas(self, height=THUMB + 70, highlightthickness=0)
+        sb = ttk.Scrollbar(self, orient="horizontal", command=self.canvas.xview)
+        self.canvas.configure(xscrollcommand=sb.set)
+        self.canvas.pack(fill="both", expand=True)
+        sb.pack(fill="x")
+        self.strip = ttk.Frame(self.canvas)
+        self.canvas.create_window((0, 0), window=self.strip, anchor="nw")
+        self.strip.bind("<Configure>", lambda e: self.canvas.configure(
+            scrollregion=self.canvas.bbox("all")))
+
+        self.progress = ttk.Progressbar(self, mode="indeterminate")
+        self.progress.pack(fill="x", pady=(6, 0))
+        ttk.Label(self, textvariable=self.status).pack(fill="x")
+        self.log = tk.Text(self, height=7, state="disabled")
+        self.log.pack(fill="x")
+
+    # -- helpers ---------------------------------------------------------
+    def _browse(self) -> None:
+        d = filedialog.askdirectory(initialdir=self.outdir.get() or str(Path.home()))
+        if d:
+            self.outdir.set(d)
+
+    def _log(self, msg: str) -> None:
+        self.q.put(lambda: self._append(msg))
+
+    def _append(self, msg: str) -> None:
+        self.log.configure(state="normal")
+        self.log.insert("end", msg + "\n")
+        self.log.see("end")
+        self.log.configure(state="disabled")
+        self.status.set(msg)
+
+    def _poll(self) -> None:
+        try:
+            while True:
+                self.q.get_nowait()()
+        except queue.Empty:
+            pass
+        self.after(100, self._poll)
+
+    def _set_busy(self, busy: bool) -> None:
+        self.busy = busy
+        for w in (self.btn_scan, self.btn_load):
+            w.configure(state="disabled" if busy else "normal")
+        self.btn_cancel.configure(state="normal" if busy else "disabled")
+        self.btn_save.configure(
+            state="normal" if (not busy and self.session.inputs) else "disabled")
+        (self.progress.start if busy else self.progress.stop)()
+
+    def _run(self, work: Callable[[], None], done: Callable[[], None]) -> None:
+        self._set_busy(True)
+        self.cancel.clear()
+
+        def target() -> None:
+            try:
+                work()
+                self.q.put(done)
+            except Exception as exc:  # shown to the user, not swallowed
+                msg = str(exc)
+                self.q.put(lambda: self._error(msg))
+            finally:
+                self.q.put(lambda: self._set_busy(False))
+
+        threading.Thread(target=target, daemon=True).start()
+
+    def _error(self, msg: str) -> None:
+        self._append(f"error: {msg}")
+        messagebox.showerror("filmscan", msg)
+
+    def _extra_args(self) -> list[str]:
+        a = ["--film", FILMS[self.film.get()], "--frames", self.frames.get(),
+             "--quality", str(self.quality.get()), "--name", self.name.get()]
+        if self.keep_raw.get():
+            a.append("--keep-raw")
+        if self.tiff16.get():
+            a.append("--tiff16")
+        if not self.autofocus.get():
+            a.append("--no-autofocus")
+        if self.pnm_files:
+            a += ["--from-pnm", *self.pnm_files]
+        return a
+
+    # -- actions ---------------------------------------------------------
+    def _scan(self) -> None:
+        self.pnm_files = []
+        self._acquire()
+
+    def _load(self) -> None:
+        files = filedialog.askopenfilenames(
+            title="Raw scanner PNM files (frame order)",
+            filetypes=[("PNM", "*.pnm *.ppm"), ("All files", "*")])
+        if files:
+            self.pnm_files = list(files)
+            self._acquire()
+
+    def _acquire(self) -> None:
+        extra = self._extra_args()
+
+        def work() -> None:
+            self.session.acquire(extra, self._log, self.cancel.is_set)
+            self._log("developing preview…")
+            self.session.preview(self._log)
+
+        self._run(work, self._show_thumbs)
+
+    def _show_thumbs(self) -> None:
+        for w in self.strip.winfo_children():
+            w.destroy()
+        self.photos = []
+        for n, path in self.session.previews.items():
+            im = Image.open(path)
+            im.thumbnail((THUMB, THUMB))
+            ph = ImageTk.PhotoImage(im)
+            self.photos.append(ph)
+            cell = ttk.Frame(self.strip, padding=4)
+            cell.pack(side="left")
+            ttk.Label(cell, image=ph).pack()
+            ttk.Label(cell, text=f"Frame {n}").pack()
+            row = ttk.Frame(cell)
+            row.pack()
+            for text, deg in (("⟲", 270), ("⟳", 90), ("180°", 180)):
+                ttk.Button(row, text=text, width=4,
+                           command=lambda n=n, d=deg: self._rotate(n, d)).pack(side="left")
+        self._append(f"{len(self.session.previews)} frame(s) ready — rotate if needed, then save.")
+
+    def _rotate(self, frame: int, degrees: int) -> None:
+        if self.busy:
+            return
+        self.session.rotate(frame, degrees)
+        self._redevelop()
+
+    def _redevelop(self) -> None:
+        extra = self._extra_args()
+
+        def work() -> None:
+            self.session.set_options(extra)
+            self.session.preview(self._log)
+
+        self._run(work, self._show_thumbs)
+
+    def _save(self) -> None:
+        out = Path(self.outdir.get()).expanduser()
+
+        extra = self._extra_args()
+        name = self.name.get()
+
+        def work() -> None:
+            self.session.set_options(extra)
+            files = self.session.save(out, name, self._log)
+            self._log(f"saved {len(files)} JPEG(s) to {out}")
+
+        self._run(work, lambda: None)
+
+    def _close(self) -> None:
+        self.session.close()
+        self.master.destroy()
+
+
+def main(argv: list[str] | None = None) -> int:
+    root = tk.Tk()
+    root.title("filmscan — Minolta Dimage Scan Dual III")
+    App(root)
+    root.mainloop()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

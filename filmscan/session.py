@@ -1,0 +1,103 @@
+"""GUI-independent scan session: acquire raw frames, preview, rotate, save.
+
+Everything here is a thin layer over the CLI code (argument parsing,
+`run_scan`, `develop_strip`), so the GUI and the command line cannot drift
+apart. It does not import Tk and is unit-tested without a display.
+"""
+from __future__ import annotations
+
+import shutil
+import tempfile
+from pathlib import Path
+from typing import Callable
+
+from .cli import build_parser, develop_options, run_scan
+from .pipeline import DevelopOptions, develop_strip
+
+Log = Callable[[str], None]
+PREVIEW_QUALITY = 80
+
+
+def parse_scan_args(outdir: Path, extra: list[str]):
+    """Parse GUI choices through the CLI parser (same defaults and checks)."""
+    return build_parser().parse_args(["scan", str(outdir), *extra])
+
+
+class Session:
+    """Raw scans of one strip plus the per-frame rotation chosen by the user."""
+
+    def __init__(self) -> None:
+        self._tmp = Path(tempfile.mkdtemp(prefix="filmscan-gui-"))
+        self.inputs: list[tuple[int, Path]] = []
+        self.rotation: dict[int, int] = {}      # frame -> extra degrees cw
+        self.args = None
+        self.previews: dict[int, Path] = {}
+
+    # -- acquiring -------------------------------------------------------
+    def acquire(self, extra: list[str], log: Log = lambda m: None,
+                cancelled: Callable[[], bool] = lambda: False) -> None:
+        """Scan (or, with --from-pnm in `extra`, load) the raw frames."""
+        args = parse_scan_args(self._tmp / "unused", extra)
+        self.args = args
+        self.rotation = {}
+        self.previews = {}
+        if args.from_pnm:
+            missing = [p for p in args.from_pnm if not p.is_file()]
+            if missing:
+                raise ValueError("not found: " + ", ".join(map(str, missing)))
+            self.inputs = list(enumerate(args.from_pnm, start=1))
+            return
+        rawdir = self._tmp / "raw"
+        shutil.rmtree(rawdir, ignore_errors=True)
+        rawdir.mkdir()
+        self.inputs = run_scan(args, rawdir, log, cancelled)
+        if not self.inputs:
+            raise ValueError("no frame could be scanned")
+
+    def set_options(self, extra: list[str]) -> None:
+        """Change development options (film, quality, TIFF, keep-raw...) of
+        the already acquired frames; rotations are kept."""
+        self.args = parse_scan_args(self._tmp / "unused", extra)
+
+    # -- developing ------------------------------------------------------
+    def _options(self, quality: int | None, tiff16: bool | None = None) -> DevelopOptions:
+        opt = develop_options(self.args)
+        opt.frame_rotation = {**opt.frame_rotation, **{
+            n: (opt.frame_rotation.get(n, opt.extra_rotation) + d) % 360
+            for n, d in self.rotation.items()}}
+        if quality is not None:
+            opt.quality = quality
+        if tiff16 is not None:
+            opt.tiff16 = tiff16
+        return opt
+
+    def preview(self, log: Log = lambda m: None) -> dict[int, Path]:
+        """Develop all frames into a temporary folder; returns frame -> JPEG."""
+        pdir = self._tmp / "preview"
+        shutil.rmtree(pdir, ignore_errors=True)
+        files = develop_strip(self.inputs, pdir, "preview",
+                              self._options(PREVIEW_QUALITY, tiff16=False), log)
+        self.previews = {n: f for (n, _), f in zip(self.inputs, files)}
+        return self.previews
+
+    def rotate(self, frame: int, degrees: int) -> None:
+        if degrees % 90 or frame not in dict(self.inputs):
+            raise ValueError("bad rotation or frame")
+        self.rotation[frame] = (self.rotation.get(frame, 0) + degrees) % 360
+
+    # -- saving ----------------------------------------------------------
+    def save(self, outdir: Path, name: str | None = None,
+             log: Log = lambda m: None) -> list[Path]:
+        """Final develop with the chosen quality/TIFF/rotation into `outdir`."""
+        outdir.mkdir(parents=True, exist_ok=True)
+        files = develop_strip(self.inputs, outdir, name or self.args.name,
+                              self._options(None), log)
+        if self.args.keep_raw:
+            raw = outdir / "raw"
+            raw.mkdir(exist_ok=True)
+            for _, p in self.inputs:
+                shutil.copy2(p, raw / p.name)
+        return files
+
+    def close(self) -> None:
+        shutil.rmtree(self._tmp, ignore_errors=True)
