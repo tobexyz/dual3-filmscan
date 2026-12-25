@@ -96,9 +96,10 @@ def test_qt_scanner_menu(qapp, tmp_path, monkeypatch):
         log("dark ok"), calls.append(("cal",))))
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: (str(tmp_path / "f.bin"), ""))
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *a: str(tmp_path))
-    answer = [QMessageBox.No]
-    monkeypatch.setattr(QMessageBox, "question", lambda *a: answer[0])
+    answer = ["cancel"]
     w = MainWindow()
+    monkeypatch.setattr(w, "_ask_remove_holder", lambda: answer[0])
+    monkeypatch.setattr(w, "_tell_insert_holder", lambda: calls.append(("insert",)))
     w._firmware_file()
     assert all(not a.isEnabled() for a in w.scanner_actions)   # busy
     pump(qapp, lambda: not w.busy)
@@ -106,9 +107,10 @@ def test_qt_scanner_menu(qapp, tmp_path, monkeypatch):
     pump(qapp, lambda: not w.busy and len(calls) == 2)
     w._calibrate()                      # declined: nothing runs
     assert not w.busy and len(calls) == 2
-    answer[0] = QMessageBox.Yes
+    answer[0] = "go"
     w._calibrate()
-    pump(qapp, lambda: not w.busy and len(calls) == 3)
+    pump(qapp, lambda: not w.busy and len(calls) == 4)
+    assert calls[2:] == [("cal",), ("insert",)] and w.calibrated
     assert not errors and calls[0] == ("fw", tmp_path / "f.bin") and calls[1] == ("fw", tmp_path)
     assert "dark ok" in w.log.toPlainText()
     monkeypatch.setattr(device, "read_calibration", lambda log, **kw: (_ for _ in ()).throw(
@@ -116,4 +118,52 @@ def test_qt_scanner_menu(qapp, tmp_path, monkeypatch):
     w._calibrate()
     pump(qapp, lambda: errors)
     assert errors == ["no scanner"]
+    w.close()
+
+
+def test_qt_calibration_before_first_scan(qapp, monkeypatch):
+    from filmscan import device
+    from filmscan.gui_qt import MainWindow
+    order = []
+    monkeypatch.setattr(device, "read_calibration", lambda log, **kw: order.append("cal"))
+    w = MainWindow()
+    monkeypatch.setattr(w, "_acquire", lambda: order.append("scan"))
+    monkeypatch.setattr(w, "_tell_insert_holder", lambda: order.append("insert"))
+    answers = iter(["cancel", "go"])
+    monkeypatch.setattr(w, "_ask_remove_holder", lambda: next(answers))
+    w._scan()                       # cancelled: nothing runs, still uncalibrated
+    assert order == [] and not w.calibrated
+    w._scan()                       # calibrate, ask for the holder, then scan
+    pump(qapp, lambda: order == ["cal", "insert", "scan"])
+    w._scan()                       # calibrated once per session
+    assert order[-1] == "scan" and order.count("cal") == 1
+    w.close()
+
+
+def test_qt_skip_and_disabled_calibration(qapp, monkeypatch):
+    from filmscan.gui_qt import MainWindow
+    order = []
+    w = MainWindow()
+    monkeypatch.setattr(w, "_acquire", lambda: order.append("scan"))
+    monkeypatch.setattr(w, "_ask_remove_holder", lambda: "skip")
+    w.startup_check()
+    assert w.calibrated and order == []
+    w2 = MainWindow()
+    monkeypatch.setattr(w2, "_acquire", lambda: order.append("scan2"))
+    w2.calib_check.setChecked(False)
+    w2.startup_check()
+    w2._scan()
+    assert order == ["scan2"] and not w2.calibrated
+    w.close(); w2.close()
+
+
+def test_qt_guide(qapp, monkeypatch):
+    from filmscan.gui_qt import MainWindow
+    from PySide6.QtWidgets import QDialog
+    shown = []
+    monkeypatch.setattr(QDialog, "exec", lambda self: shown.append(self.findChild(
+        __import__("PySide6.QtWidgets", fromlist=["QPlainTextEdit"]).QPlainTextEdit).toPlainText()))
+    w = MainWindow()
+    w._show_guide()
+    assert "Take the film holder OUT" in shown[0] and "Save JPEGs" in shown[0]
     w.close()

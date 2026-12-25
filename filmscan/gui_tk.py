@@ -17,7 +17,8 @@ from typing import Callable
 from PIL import Image, ImageTk
 
 from . import device
-from .guicommon import FILMS, scan_args
+from .guicommon import (CAL_INSERT_TEXT, CAL_REMOVE_TEXT, CAL_REMOVE_TITLE, FILMS,
+                        GUIDE, GUIDE_TITLE, scan_args)
 from .session import Session
 
 THUMB = 240
@@ -30,6 +31,7 @@ class App(ttk.Frame):
         self.session = Session()
         self.q: queue.Queue[Callable[[], None]] = queue.Queue()
         self.busy = False
+        self.calibrated = False   # calibrated or skipped in this session
         self.cancel = threading.Event()
         self.pnm_files: list[str] = []
         self.photos: list[ImageTk.PhotoImage] = []
@@ -50,6 +52,7 @@ class App(ttk.Frame):
         self.keep_raw = tk.BooleanVar(value=False)
         self.tiff16 = tk.BooleanVar(value=False)
         self.autofocus = tk.BooleanVar(value=True)
+        self.calib = tk.BooleanVar(value=True)
         self.status = tk.StringVar(value="Ready.")
 
         f = ttk.LabelFrame(self, text="Settings", padding=6)
@@ -82,6 +85,9 @@ class App(ttk.Frame):
         ttk.Entry(f, textvariable=self.start, width=6).grid(row=r, column=5)
         ttk.Checkbutton(f, text="Overwrite", variable=self.overwrite).grid(
             row=r, column=6, sticky="w")
+        r += 1
+        ttk.Checkbutton(f, text="Calibrate at start and before the first scan",
+                        variable=self.calib).grid(row=r, column=0, columnspan=3, sticky="w")
 
         menubar = tk.Menu(self.master)
         self.scanner_menu = tk.Menu(menubar, tearoff=False)
@@ -89,8 +95,12 @@ class App(ttk.Frame):
                                       command=self._firmware_file)
         self.scanner_menu.add_command(label="Upload firmware from Minolta software folder…",
                                       command=self._firmware_dir)
-        self.scanner_menu.add_command(label="Read calibration data…", command=self._calibrate)
+        self.scanner_menu.add_command(label="Calibrate (read calibration data)…",
+                                      command=self._calibrate)
         menubar.add_cascade(label="Scanner", menu=self.scanner_menu)
+        helpmenu = tk.Menu(menubar, tearoff=False)
+        helpmenu.add_command(label="Quick guide", command=self._show_guide)
+        menubar.add_cascade(label="Help", menu=helpmenu)
         self.master.configure(menu=menubar)
 
         b = ttk.Frame(self)
@@ -186,7 +196,10 @@ class App(ttk.Frame):
     # -- actions ---------------------------------------------------------
     def _scan(self) -> None:
         self.pnm_files = []
-        self._acquire()
+        if self.calib.get() and not self.calibrated:
+            self._calibration_flow(self._acquire)
+        else:
+            self._acquire()
 
     def _load(self) -> None:
         files = filedialog.askopenfilenames(
@@ -271,14 +284,52 @@ class App(ttk.Frame):
         self._run(lambda: device.upload_firmware(Path(path), self._log, cancelled=self.cancel.is_set),
                   lambda: self._append("firmware upload finished."))
 
+    def _show_guide(self) -> None:
+        win = tk.Toplevel(self.master)
+        win.title(GUIDE_TITLE)
+        text = tk.Text(win, width=80, height=28, wrap="word")
+        text.insert("1.0", GUIDE)
+        text.configure(state="disabled")
+        text.pack(fill="both", expand=True)
+        ttk.Button(win, text="Close", command=win.destroy).pack(pady=6)
+
+    def _ask_remove_holder(self) -> str:
+        """'go', 'skip' or 'cancel'."""
+        ans = messagebox.askyesnocancel(
+            CAL_REMOVE_TITLE,
+            CAL_REMOVE_TEXT + "\n\nYes: calibrate.  No: skip calibration.  Cancel: stop.")
+        return "cancel" if ans is None else "go" if ans else "skip"
+
+    def _tell_insert_holder(self) -> None:
+        messagebox.showinfo(CAL_REMOVE_TITLE, CAL_INSERT_TEXT)
+
     def _calibrate(self) -> None:
-        if not messagebox.askyesno(
-                "Read calibration data",
-                "Remove the film holder first: the calibration data is read without film.\n"
-                "Nothing is stored in the scanner. Continue?"):
+        self._calibration_flow(lambda: None)
+
+    def _calibration_flow(self, then: Callable[[], None]) -> None:
+        """Ask to remove the holder, read the calibration data, ask to insert
+        the holder again; then call `then`."""
+        ans = self._ask_remove_holder()
+        if ans == "cancel":
             return
-        self._run(lambda: device.read_calibration(self._log, cancelled=self.cancel.is_set),
-                  lambda: self._append("calibration data read."))
+        if ans == "skip":
+            self.calibrated = True
+            self._append("calibration skipped")
+            then()
+            return
+
+        def done() -> None:
+            self.calibrated = True
+            self._append("calibration data read.")
+            self._tell_insert_holder()
+            self.q.put(then)   # after the busy flag has been cleared
+
+        self._run(lambda: device.read_calibration(self._log, cancelled=self.cancel.is_set), done)
+
+    def startup_check(self) -> None:
+        """Called once after the window is shown."""
+        if self.calib.get() and not self.calibrated and not self.busy:
+            self._calibration_flow(lambda: None)
 
     def _close(self) -> None:
         self.session.close()
@@ -288,7 +339,8 @@ class App(ttk.Frame):
 def main(argv: list[str] | None = None) -> int:
     root = tk.Tk()
     root.title("filmscan — Minolta Dimage Scan Dual III")
-    App(root)
+    app = App(root)
+    root.after(300, app.startup_check)
     root.mainloop()
     return 0
 

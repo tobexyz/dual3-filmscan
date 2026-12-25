@@ -25,3 +25,41 @@ def scan_args(film_label: str, frames: str, quality: int, name: str,
     if pnm_files:
         a += ["--from-pnm", *pnm_files]
     return a
+
+
+GUIDE_TITLE = "Quick guide"
+GUIDE = """\
+Quick guide — Minolta Dimage Scan Dual III
+
+1. Power on the scanner and wait about 45 seconds. It has no firmware after
+   power-on: while it reports "cover open" it is still booting or waiting
+   for the firmware.
+2. If it needs the firmware (or after every power-on, to be safe): menu
+   Scanner > Upload firmware, and choose DS_Dual3.BIN or the folder of the
+   Minolta software. This takes about 30 seconds. The scanner's USB device
+   number changes afterwards; if you use FILMSCAN_DEVICE, set it again and
+   restart.
+3. Take the film holder OUT. Calibration reads the dark and white reference
+   without film (the scanner itself recalibrates with the holder removed).
+   filmscan asks for this at start and before the first scan; Scanner > Read
+   calibration data repeats it. You can skip it.
+4. When asked, insert the film holder with the strip.
+5. Choose the film type (colour negative, B&W negative, slide), the frames to
+   scan (6, 1-4 or 2,5), the output folder and the file prefix.
+6. Press "Scan strip". Every frame is focused and scanned; this takes one to
+   two minutes per frame. Cancel stops after the current frame.
+7. Check the thumbnails. Turn frames that are the wrong way round with the
+   rotate buttons.
+8. Press "Save JPEGs". Existing files are never overwritten silently.
+
+Notes: only one program can use the scanner at a time (close scanimage and
+saned). Keep the scanner's firmware file out of public repositories. If
+something fails, the full scanner output of the last scan is in
+~/.cache/filmscan/last-scan.log.
+"""
+
+CAL_REMOVE_TITLE = "Calibration"
+CAL_REMOVE_TEXT = ("Remove the film holder from the scanner, then press "
+                   "\"Calibrate\". The dark and white reference is read without film.\n\n"
+                   "Nothing is stored in the scanner. You can skip this step.")
+CAL_INSERT_TEXT = "Calibration finished. Insert the film holder with the strip now."

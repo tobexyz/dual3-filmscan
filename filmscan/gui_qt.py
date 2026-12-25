@@ -11,16 +11,17 @@ import threading
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QObject, QSize, Qt, Signal
+from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox,
+    QApplication, QCheckBox, QDialog, QDialogButtonBox, QComboBox, QFileDialog, QFormLayout, QGroupBox,
     QHBoxLayout, QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem,
     QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
     QSizePolicy, QSpinBox, QSplitter, QVBoxLayout, QWidget)
 
 from . import device
-from .guicommon import FILMS, scan_args
+from .guicommon import (CAL_INSERT_TEXT, CAL_REMOVE_TEXT, CAL_REMOVE_TITLE, FILMS,
+                        GUIDE, GUIDE_TITLE, scan_args)
 from .session import Session
 
 THUMB = 150
@@ -72,6 +73,7 @@ class PreviewLabel(QLabel):
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
+        self.calibrated = False   # calibrated or skipped in this session
         self.setWindowTitle("filmscan — Minolta Dimage Scan Dual III")
         self.session = Session()
         self.busy = False
@@ -104,6 +106,8 @@ class MainWindow(QMainWindow):
         self.autofocus = QCheckBox("Autofocus")
         self.autofocus.setChecked(True)
         self.overwrite = QCheckBox("Allow overwriting existing files")
+        self.calib_check = QCheckBox("Calibrate at start and before the first scan")
+        self.calib_check.setChecked(True)
 
         form = QFormLayout()
         form.addRow("Film", self.film)
@@ -116,6 +120,7 @@ class MainWindow(QMainWindow):
         form.addRow(self.tiff16)
         form.addRow(self.autofocus)
         form.addRow(self.overwrite)
+        form.addRow(self.calib_check)
         box = QGroupBox("Settings")
         box.setLayout(form)
 
@@ -196,7 +201,8 @@ class MainWindow(QMainWindow):
         self.scanner_actions = [
             menu.addAction("Upload firmware from file…", self._firmware_file),
             menu.addAction("Upload firmware from Minolta software folder…", self._firmware_dir),
-            menu.addAction("Read calibration data…", self._calibrate)]
+            menu.addAction("Calibrate (read calibration data)…", self._calibrate)]
+        self.menuBar().addMenu("&Help").addAction("Quick guide", self._show_guide)
 
         self.worker = Worker()
         self.worker.log.connect(self._append)
@@ -251,7 +257,10 @@ class MainWindow(QMainWindow):
     # -- actions ---------------------------------------------------------
     def _scan(self) -> None:
         self.pnm_files = []
-        self._acquire()
+        if self.calib_check.isChecked() and not self.calibrated:
+            self._calibration_flow(self._acquire)
+        else:
+            self._acquire()
 
     def _load(self) -> None:
         files, _ = QFileDialog.getOpenFileNames(
@@ -351,16 +360,60 @@ class MainWindow(QMainWindow):
         self._run(lambda: device.upload_firmware(Path(path), sig.emit, cancelled=self.cancel.is_set),
                   lambda: self._append("firmware upload finished."))
 
+    def _show_guide(self) -> None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle(GUIDE_TITLE)
+        text = QPlainTextEdit(GUIDE)
+        text.setReadOnly(True)
+        buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        buttons.rejected.connect(dlg.reject)
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(text)
+        lay.addWidget(buttons)
+        dlg.resize(640, 560)
+        dlg.exec()
+
+    def _ask_remove_holder(self) -> str:
+        """'go', 'skip' or 'cancel'."""
+        box = QMessageBox(QMessageBox.Question, CAL_REMOVE_TITLE, CAL_REMOVE_TEXT, parent=self)
+        go = box.addButton("Calibrate", QMessageBox.AcceptRole)
+        skip = box.addButton("Skip calibration", QMessageBox.DestructiveRole)
+        box.addButton(QMessageBox.Cancel)
+        box.exec()
+        return "go" if box.clickedButton() is go else "skip" if box.clickedButton() is skip else "cancel"
+
+    def _tell_insert_holder(self) -> None:
+        QMessageBox.information(self, CAL_REMOVE_TITLE, CAL_INSERT_TEXT)
+
     def _calibrate(self) -> None:
-        ok = QMessageBox.question(
-            self, "Read calibration data",
-            "Remove the film holder first: the calibration data is read without film.\n"
-            "Nothing is stored in the scanner. Continue?")
-        if ok != QMessageBox.Yes:
+        self._calibration_flow(lambda: None)
+
+    def _calibration_flow(self, then: Callable[[], None]) -> None:
+        """Ask to remove the holder, read the calibration data, ask to insert
+        the holder again; then call `then`. Cancel stops everything, skip
+        goes on without calibrating."""
+        ans = self._ask_remove_holder()
+        if ans == "cancel":
+            return
+        if ans == "skip":
+            self.calibrated = True
+            self._append("calibration skipped")
+            then()
             return
         sig = self.worker.log
-        self._run(lambda: device.read_calibration(sig.emit, cancelled=self.cancel.is_set),
-                  lambda: self._append("calibration data read."))
+
+        def done() -> None:
+            self.calibrated = True
+            self._append("calibration data read.")
+            self._tell_insert_holder()
+            then()
+
+        self._run(lambda: device.read_calibration(sig.emit, cancelled=self.cancel.is_set), done)
+
+    def startup_check(self) -> None:
+        """Called once after the window is shown."""
+        if self.calib_check.isChecked() and not self.calibrated and not self.busy:
+            self._calibration_flow(lambda: None)
 
     def closeEvent(self, ev) -> None:  # noqa: N802
         self.session.close()
@@ -372,6 +425,7 @@ def main(argv: list[str] | None = None) -> int:
     app.setStyle("Fusion")
     win = MainWindow()
     win.show()
+    QTimer.singleShot(300, win.startup_check)
     return app.exec()
 
 

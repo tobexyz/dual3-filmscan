@@ -120,7 +120,7 @@ filmscan firmware --force DS_Dual3.BIN          # upload even if the unit does n
 filmscan calibrate [--save PREFIX]              # read dark/white calibration data (empty holder)
 ```
 
-In the GUI use the **Scanner** menu: *Upload firmware from file…*, *Upload
+The GUI asks for a calibration at start and before the first scan of a session (remove the holder, calibrate, insert the holder; it can be skipped or switched off with the checkbox), and **Help > Quick guide** shows the whole procedure. Use the **Scanner** menu: *Upload firmware from file…*, *Upload
 firmware from Minolta software folder…* and *Read calibration data…*. The
 firmware file is searched by its MD5 (`4ff77c4a…`, 47900 bytes) and sent
 unmodified; the firmware itself is vendor software and is not part of this

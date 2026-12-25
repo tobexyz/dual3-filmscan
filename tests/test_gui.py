@@ -56,8 +56,9 @@ def test_gui_scanner_menu(root, tmp_path, monkeypatch):
         log("dark ok"), calls.append(("cal",))))
     monkeypatch.setattr(filedialog, "askopenfilename", lambda **kw: str(tmp_path / "f.bin"))
     monkeypatch.setattr(filedialog, "askdirectory", lambda **kw: str(tmp_path))
-    answer = [False]
-    monkeypatch.setattr(messagebox, "askyesno", lambda *a, **kw: answer[0])
+    answer = [None]   # askyesnocancel: None = cancel
+    monkeypatch.setattr(messagebox, "askyesnocancel", lambda *a, **kw: answer[0])
+    monkeypatch.setattr(messagebox, "showinfo", lambda *a, **kw: calls.append(("insert",)))
     monkeypatch.setattr(messagebox, "showerror", lambda t, m: errors.append(m))
     app = App(root)
     app._firmware_file()
@@ -68,5 +69,25 @@ def test_gui_scanner_menu(root, tmp_path, monkeypatch):
     assert not app.busy and len(calls) == 2
     answer[0] = True
     app._calibrate()
-    _pump(app, root, lambda: not app.busy and len(calls) == 3)
+    _pump(app, root, lambda: not app.busy and len(calls) == 4)
+    assert calls[2:] == [("cal",), ("insert",)] and app.calibrated
     assert not errors and calls[1] == ("fw", tmp_path)
+
+
+def test_gui_calibration_before_first_scan(root, monkeypatch):
+    from tkinter import messagebox
+    from filmscan import device
+    from filmscan.gui_tk import App
+    order = []
+    monkeypatch.setattr(device, "read_calibration", lambda log, **kw: order.append("cal"))
+    monkeypatch.setattr(messagebox, "showinfo", lambda *a, **kw: order.append("insert"))
+    answers = iter([None, True])
+    monkeypatch.setattr(messagebox, "askyesnocancel", lambda *a, **kw: next(answers))
+    app = App(root)
+    monkeypatch.setattr(app, "_acquire", lambda: order.append("scan"))
+    app._scan()
+    assert order == [] and not app.calibrated
+    app._scan()
+    _pump(app, root, lambda: order == ["cal", "insert", "scan"])
+    app._scan()
+    assert order[-1] == "scan" and order.count("cal") == 1
