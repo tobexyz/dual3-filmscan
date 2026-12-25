@@ -18,7 +18,8 @@ from PIL import Image, ImageTk
 
 from . import device
 from .guicommon import (CAL_INSERT_TEXT, CAL_REMOVE_TEXT, CAL_REMOVE_TITLE, FILMS,
-                        GUIDE, GUIDE_TITLE, find_scanner, scan_args)
+                        GUIDE, GUIDE_TITLE, find_scanner, run_backend_calibration,
+                        scan_args)
 from .session import Session
 
 THUMB = 240
@@ -53,6 +54,7 @@ class App(ttk.Frame):
         self.tiff16 = tk.BooleanVar(value=False)
         self.autofocus = tk.BooleanVar(value=True)
         self.calib = tk.BooleanVar(value=True)
+        self.flip = tk.BooleanVar(value=False)
         self.scanner = tk.StringVar(value="not checked yet")
         self.status = tk.StringVar(value="Ready.")
 
@@ -92,6 +94,8 @@ class App(ttk.Frame):
         ttk.Checkbutton(f, text="Overwrite", variable=self.overwrite).grid(
             row=r, column=6, sticky="w")
         r += 1
+        ttk.Checkbutton(f, text="Flip all frames (mirrored text)", variable=self.flip).grid(
+            row=r, column=3, columnspan=3, sticky="w")
         ttk.Checkbutton(f, text="Calibrate at start and before the first scan",
                         variable=self.calib).grid(row=r, column=0, columnspan=3, sticky="w")
 
@@ -101,8 +105,9 @@ class App(ttk.Frame):
                                       command=self._firmware_file)
         self.scanner_menu.add_command(label="Upload firmware from Minolta software folder…",
                                       command=self._firmware_dir)
-        self.scanner_menu.add_command(label="Calibrate (read calibration data)…",
-                                      command=self._calibrate)
+        self.scanner_menu.add_command(label="Calibrate…", command=self._calibrate)
+        self.scanner_menu.add_command(label="Read raw calibration data (diagnostic)…",
+                                      command=self._calibrate_raw)
         menubar.add_cascade(label="Scanner", menu=self.scanner_menu)
         helpmenu = tk.Menu(menubar, tearoff=False)
         helpmenu.add_command(label="Quick guide", command=self._show_guide)
@@ -168,7 +173,7 @@ class App(ttk.Frame):
             w.configure(state="disabled" if busy else "normal")
         self.btn_cancel.configure(state="normal" if busy else "disabled")
         self.btn_refresh.configure(state="disabled" if busy else "normal")
-        for i in range(3):
+        for i in range(4):
             self.scanner_menu.entryconfigure(i, state="disabled" if busy else "normal")
         self.btn_save.configure(
             state="normal" if (not busy and self.session.inputs) else "disabled")
@@ -198,7 +203,7 @@ class App(ttk.Frame):
         return scan_args(self.film.get(), self.frames.get(), self.quality.get(),
                          self.name.get(), self.start.get(), self.overwrite.get(),
                          self.keep_raw.get(), self.tiff16.get(),
-                         self.autofocus.get(), self.pnm_files)
+                         self.autofocus.get(), self.pnm_files, self.flip.get())
 
     # -- actions ---------------------------------------------------------
     def _scan(self) -> None:
@@ -244,12 +249,20 @@ class App(ttk.Frame):
             for text, deg in (("⟲", 270), ("⟳", 90), ("180°", 180)):
                 ttk.Button(row, text=text, width=4,
                            command=lambda n=n, d=deg: self._rotate(n, d)).pack(side="left")
+            ttk.Button(row, text="⇋", width=3,
+                       command=lambda n=n: self._flip(n)).pack(side="left")
         self._append(f"{len(self.session.previews)} frame(s) ready — rotate if needed, then save.")
 
     def _rotate(self, frame: int, degrees: int) -> None:
         if self.busy:
             return
         self.session.rotate(frame, degrees)
+        self._redevelop()
+
+    def _flip(self, frame: int) -> None:
+        if self.busy:
+            return
+        self.session.flip(frame)
         self._redevelop()
 
     def _redevelop(self) -> None:
@@ -313,7 +326,11 @@ class App(ttk.Frame):
     def _calibrate(self) -> None:
         self._calibration_flow(lambda: None)
 
-    def _calibration_flow(self, then: Callable[[], None]) -> None:
+    def _calibrate_raw(self) -> None:
+        """Diagnostic: the libusb helper that reads and prints the raw data."""
+        self._calibration_flow(lambda: None, raw=True)
+
+    def _calibration_flow(self, then: Callable[[], None], raw: bool = False) -> None:
         """Ask to remove the holder, read the calibration data, ask to insert
         the holder again; then call `then`."""
         ans = self._ask_remove_holder()
@@ -331,7 +348,11 @@ class App(ttk.Frame):
             self._tell_insert_holder()
             self.q.put(then)   # after the busy flag has been cleared
 
-        self._run(lambda: device.read_calibration(self._log, cancelled=self.cancel.is_set), done)
+        if raw:
+            work = lambda: device.read_calibration(self._log, cancelled=self.cancel.is_set)  # noqa: E731
+        else:
+            work = lambda: run_backend_calibration(self._log, self.cancel.is_set)  # noqa: E731
+        self._run(work, done)
 
     def _refresh_device(self, then: Callable[[], None] = lambda: None) -> None:
         self.scanner.set("looking for the scanner …")

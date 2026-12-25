@@ -21,7 +21,8 @@ from PySide6.QtWidgets import (
 
 from . import device
 from .guicommon import (CAL_INSERT_TEXT, CAL_REMOVE_TEXT, CAL_REMOVE_TITLE, FILMS,
-                        GUIDE, GUIDE_TITLE, find_scanner, scan_args)
+                        GUIDE, GUIDE_TITLE, find_scanner, run_backend_calibration,
+                        scan_args)
 from .session import Session
 
 THUMB = 150
@@ -106,6 +107,7 @@ class MainWindow(QMainWindow):
         self.autofocus = QCheckBox("Autofocus")
         self.autofocus.setChecked(True)
         self.overwrite = QCheckBox("Allow overwriting existing files")
+        self.flip_check = QCheckBox("Flip all frames horizontally (mirrored text)")
         self.calib_check = QCheckBox("Calibrate at start and before the first scan")
         self.calib_check.setChecked(True)
 
@@ -130,6 +132,7 @@ class MainWindow(QMainWindow):
         form.addRow(self.tiff16)
         form.addRow(self.autofocus)
         form.addRow(self.overwrite)
+        form.addRow(self.flip_check)
         form.addRow(self.calib_check)
         box = QGroupBox("Settings")
         box.setLayout(form)
@@ -166,6 +169,12 @@ class MainWindow(QMainWindow):
             b.clicked.connect(lambda _=False, d=deg: self._rotate_selected(d))
             rot.addWidget(b)
             self.rot_btns.append(b)
+        b = QPushButton("⇋ Flip")
+        b.setToolTip("Mirror the selected frame left-right (use when text is mirrored)")
+        b.setEnabled(False)
+        b.clicked.connect(self._flip_selected)
+        rot.addWidget(b)
+        self.rot_btns.append(b)
         rot.addStretch(1)
         self.frame_label = QLabel("")
         rot.addWidget(self.frame_label)
@@ -211,7 +220,8 @@ class MainWindow(QMainWindow):
         self.scanner_actions = [
             menu.addAction("Upload firmware from file…", self._firmware_file),
             menu.addAction("Upload firmware from Minolta software folder…", self._firmware_dir),
-            menu.addAction("Calibrate (read calibration data)…", self._calibrate)]
+            menu.addAction("Calibrate…", self._calibrate),
+            menu.addAction("Read raw calibration data (diagnostic)…", self._calibrate_raw)]
         self.menuBar().addMenu("&Help").addAction("Quick guide", self._show_guide)
 
         self.worker = Worker()
@@ -263,7 +273,7 @@ class MainWindow(QMainWindow):
                          self.quality.value(), self.prefix.text(), self.start.text(),
                          self.overwrite.isChecked(), self.keep_raw.isChecked(),
                          self.tiff16.isChecked(), self.autofocus.isChecked(),
-                         self.pnm_files)
+                         self.pnm_files, self.flip_check.isChecked())
 
     # -- actions ---------------------------------------------------------
     def _scan(self) -> None:
@@ -340,6 +350,13 @@ class MainWindow(QMainWindow):
         self.session.rotate(n, degrees)
         self._redevelop()
 
+    def _flip_selected(self) -> None:
+        n = self._current_frame()
+        if self.busy or n is None:
+            return
+        self.session.flip(n)
+        self._redevelop()
+
     def _save(self) -> None:
         out = Path(self.outdir.text()).expanduser()
         extra = self._extra_args()
@@ -399,7 +416,11 @@ class MainWindow(QMainWindow):
     def _calibrate(self) -> None:
         self._calibration_flow(lambda: None)
 
-    def _calibration_flow(self, then: Callable[[], None]) -> None:
+    def _calibrate_raw(self) -> None:
+        """Diagnostic: the libusb helper that reads and prints the raw data."""
+        self._calibration_flow(lambda: None, raw=True)
+
+    def _calibration_flow(self, then: Callable[[], None], raw: bool = False) -> None:
         """Ask to remove the holder, read the calibration data, ask to insert
         the holder again; then call `then`. Cancel stops everything, skip
         goes on without calibrating."""
@@ -419,7 +440,11 @@ class MainWindow(QMainWindow):
             self._tell_insert_holder()
             then()
 
-        self._run(lambda: device.read_calibration(sig.emit, cancelled=self.cancel.is_set), done)
+        if raw:
+            work = lambda: device.read_calibration(sig.emit, cancelled=self.cancel.is_set)  # noqa: E731
+        else:
+            work = lambda: run_backend_calibration(sig.emit, self.cancel.is_set)  # noqa: E731
+        self._run(work, done)
 
     def _refresh_device(self, then: Callable[[], None] = lambda: None) -> None:
         self.scanner_label.setText("looking for the scanner …")

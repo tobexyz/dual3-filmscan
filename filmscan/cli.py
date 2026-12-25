@@ -103,6 +103,12 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--rotate-frame", action="append", type=parse_rotate_frame,
                    default=[], metavar="N:DEG",
                    help="extra rotation of frame N, e.g. 3:180 (repeatable)")
+    d.add_argument("--flip", action="store_true",
+                   help="mirror all frames left-right (after rotating): use it "
+                        "when text in the picture is mirrored, i.e. the film "
+                        "lay the wrong way round")
+    d.add_argument("--flip-frame", action="append", type=int, default=[], metavar="N",
+                   help="toggle the mirroring of frame N (repeatable)")
     d.add_argument("--base", type=parse_base, metavar="R,G,B",
                    help="film base as raw 16 bit values instead of estimating it "
                         "(negatives only)")
@@ -174,7 +180,7 @@ def run_scan(args: argparse.Namespace, rawdir: Path,
             continue
         log(f"frame {n}: scanning (autofocus + scan can take a minute or two)")
         try:
-            depth = scan_frame(settings, n, out)
+            depth = scan_frame(settings, n, out, log, cancelled)
         except ScanError as exc:
             log(f"frame {n}: FAILED, skipped: {exc}")
             continue
@@ -187,6 +193,7 @@ def develop_options(args: argparse.Namespace) -> DevelopOptions:
     """DevelopOptions from parsed `scan` arguments (shared with the GUI)."""
     return DevelopOptions(
         extra_rotation=args.rotate, frame_rotation=dict(args.rotate_frame),
+        flip=args.flip, frame_flip={n: not args.flip for n in args.flip_frame},
         base=args.base, base_pct=args.base_percentile, levels_scope=args.levels,
         low_pct=args.black_percentile, high_pct=args.white_percentile,
         target_mid=args.target_mid, auto_tone=(False if args.no_auto_tone else True if args.auto_tone else None),

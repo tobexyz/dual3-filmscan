@@ -7,7 +7,7 @@ FILMS = {"Colour negative": "color-neg", "B&W negative": "bw-neg", "Slide": "sli
 def scan_args(film_label: str, frames: str, quality: int, name: str,
               start: str = "", overwrite: bool = False, keep_raw: bool = False,
               tiff16: bool = False, autofocus: bool = True,
-              pnm_files: list[str] | None = None) -> list[str]:
+              pnm_files: list[str] | None = None, flip: bool = False) -> list[str]:
     """GUI choices as `filmscan scan` options, so the CLI parser is the one
     place that knows defaults and validation."""
     a = ["--film", FILMS[film_label], "--frames", frames,
@@ -22,6 +22,8 @@ def scan_args(film_label: str, frames: str, quality: int, name: str,
         a.append("--tiff16")
     if not autofocus:
         a.append("--no-autofocus")
+    if flip:
+        a.append("--flip")
     if pnm_files:
         a += ["--from-pnm", *pnm_files]
     return a
@@ -41,16 +43,22 @@ Quick guide — Minolta Dimage Scan Dual III
    restart.
 3. Take the film holder OUT. Calibration reads the dark and white reference
    without film (the scanner itself recalibrates with the holder removed).
-   filmscan asks for this at start and before the first scan; Scanner > Read
-   calibration data repeats it. You can skip it.
+   filmscan asks for this at start and before the first scan; the backend
+   then calibrates the scanner when it opens it. Scanner > Calibrate repeats
+   it. You can skip it or switch it off with the check box.
 4. When asked, insert the film holder with the strip.
 5. Choose the film type (colour negative, B&W negative, slide), the frames to
    scan (6, 1-4 or 2,5), the output folder and the file prefix.
 6. Press "Scan strip". Every frame is focused and scanned; this takes one to
    two minutes per frame. Cancel stops after the current frame.
 7. Check the thumbnails. Turn frames that are the wrong way round with the
-   rotate buttons.
+   rotate buttons. If text or signs in the picture are MIRRORED, the film lay
+   the wrong way round (emulsion side): use the flip button (mirror
+   left-right) on that frame, or "Flip all frames" in the settings.
 8. Press "Save JPEGs". Existing files are never overwritten silently.
+
+If a scan hangs: the log shows the exact scanimage command; it is stopped
+after the timeout (15 minutes per frame, --timeout in the CLI).
 
 Notes: only one program can use the scanner at a time (close scanimage and
 saned). Keep the scanner's firmware file out of public repositories. If
@@ -80,3 +88,15 @@ def find_scanner() -> str:
     except ScanError as exc:
         return f"not detected: {exc}"
     return dev or "not found: switch the scanner on and upload the firmware, then Refresh"
+
+
+def run_backend_calibration(log, cancelled=lambda: False) -> None:
+    """Calibrate with the backend itself (scanimage --help with an empty
+    holder), on the device that is detected now. Raises ScanError."""
+    import os
+
+    from .scan import backend_calibrate, detect_device
+    scanimage = os.environ.get("FILMSCAN_SCANIMAGE", "scanimage")
+    dev = os.environ.get("FILMSCAN_DEVICE") or detect_device(scanimage)
+    log(f"scanner: {dev or 'default device'}")
+    backend_calibrate(scanimage, dev, log=log, cancelled=cancelled)

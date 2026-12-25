@@ -248,3 +248,77 @@ def test_no_scanner_listed_uses_default(fake_scanimage, tmp_path, monkeypatch, c
     cli.main(["scan", str(tmp_path / "o"), "--frames", "1", "--scanimage", str(fake_scanimage)])
     assert "no avision scanner listed" in capsys.readouterr().err
     assert "-d" not in (tmp_path / "argv.log").read_text().split()
+
+
+def _jpeg(path):
+    return np.asarray(Image.open(path)).astype(int)
+
+
+def test_flip_mirrors_left_right(neg_frames, tmp_path):
+    base = tmp_path / "a"
+    cli.main(["scan", str(base), "--from-pnm", *map(str, neg_frames)])
+    allf = tmp_path / "b"
+    cli.main(["scan", str(allf), "--flip", "--from-pnm", *map(str, neg_frames)])
+    one = tmp_path / "c"
+    cli.main(["scan", str(one), "--flip-frame", "2", "--from-pnm", *map(str, neg_frames)])
+    for i in (1, 2, 3):
+        n = f"strip_{i:02d}.jpg"
+        a = _jpeg(base / n)
+        assert not np.array_equal(a, a[:, ::-1])          # the test image is not symmetric
+        assert np.abs(_jpeg(allf / n) - a[:, ::-1]).mean() < 2
+        same = np.abs(_jpeg(one / n) - (a[:, ::-1] if i == 2 else a)).mean() < 2
+        assert same, i
+    # --flip with --flip-frame un-mirrors that frame
+    both = tmp_path / "d"
+    cli.main(["scan", str(both), "--flip", "--flip-frame", "1", "--from-pnm", *map(str, neg_frames)])
+    assert np.abs(_jpeg(both / "strip_01.jpg") - _jpeg(base / "strip_01.jpg")).mean() < 2
+
+
+def _script(tmp_path, name, body):
+    p = tmp_path / name
+    p.write_text(f"#!{sys.executable}\nimport sys, time\n" + textwrap.dedent(body))
+    p.chmod(p.stat().st_mode | stat.S_IEXEC)
+    return p
+
+
+def test_stderr_is_streamed_and_command_logged(tmp_path):
+    from filmscan.scan import ScanSettings, scan_frame
+    sc = _script(tmp_path, "scanimage", """
+        sys.stderr.write("progress 1\\n"); sys.stderr.flush()
+        sys.stdout.write("P5\\n1 1\\n255\\n\\x00")
+    """)
+    lines = []
+    scan_frame(ScanSettings(device="d", scanimage=str(sc)), 1, tmp_path / "o.pnm", lines.append)
+    assert lines[0].startswith("$ ") and "--mode 16bit Color" in lines[0] and "-d d" in lines[0]
+    assert "progress 1" in lines
+
+
+def test_hanging_scanimage_is_killed_with_clear_error(tmp_path):
+    import time
+    from filmscan.scan import ScanError, ScanSettings, scan_frame
+    sc = _script(tmp_path, "scanimage", """
+        sys.stderr.write("[scanimage] waiting\\n"); sys.stderr.flush()
+        time.sleep(60)
+    """)
+    t = time.monotonic()
+    with pytest.raises(ScanError, match="timed out after 1 s"):
+        scan_frame(ScanSettings(scanimage=str(sc), timeout=1), 1, tmp_path / "o.pnm")
+    assert time.monotonic() - t < 10
+    with pytest.raises(ScanError, match="cancelled"):
+        scan_frame(ScanSettings(scanimage=str(sc)), 1, tmp_path / "o.pnm", cancelled=lambda: True)
+
+
+def test_backend_calibration_via_help(tmp_path):
+    from filmscan.scan import ScanError, backend_calibrate
+    ok = _script(tmp_path, "ok", 'sys.stdout.write("usage")\n')
+    lines = []
+    backend_calibrate(str(ok), "avision:x", log=lines.append)
+    assert lines == [f"$ {ok} -d avision:x --help"]
+    held = _script(tmp_path, "held", """
+        sys.stderr.write("dual3_calibrate: a film holder is inserted: calibration skipped\\n")
+    """)
+    with pytest.raises(ScanError, match="holder is still inserted"):
+        backend_calibrate(str(held), None)
+    bad = _script(tmp_path, "bad", 'sys.stderr.write("Error during device I/O\\n"); sys.exit(1)\n')
+    with pytest.raises(ScanError, match="device I/O"):
+        backend_calibrate(str(bad), None)

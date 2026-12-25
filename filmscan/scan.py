@@ -9,8 +9,11 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 
 class ScanError(RuntimeError):
@@ -68,26 +71,68 @@ def log_path() -> Path:
     return Path(base) / "filmscan" / "last-scan.log"
 
 
-def _run(cmd: list[str], out: Path, timeout: float) -> subprocess.CompletedProcess:
+class Result:
+    def __init__(self, returncode: int, stderr: str) -> None:
+        self.returncode, self.stderr = returncode, stderr
+
+
+def run_streamed(cmd: list[str], stdout_path: Path | None, timeout: float,
+                 log: Callable[[str], None] = lambda m: None,
+                 cancelled: Callable[[], bool] = lambda: False) -> Result:
+    """Run `cmd` with the stdout going to `stdout_path` (or discarded) and the
+    stderr streamed line by line into `log`, as it happens, so a hang can be
+    seen. The command line is logged first. The process is killed after
+    `timeout` seconds or when `cancelled()` turns true."""
+    log("$ " + " ".join(cmd))
+    keep_debug = bool(os.environ.get("FILMSCAN_SANE_DEBUG"))
+    lines: list[str] = []
     try:
-        with out.open("wb") as fh:
-            return subprocess.run(cmd, stdout=fh, stderr=subprocess.PIPE,
-                                  timeout=timeout, check=False, env=scan_env())
+        out = stdout_path.open("wb") if stdout_path else open(os.devnull, "wb")
+        with out:
+            proc = subprocess.Popen(cmd, stdout=out, stderr=subprocess.PIPE,
+                                    env=scan_env())
+            assert proc.stderr is not None
+
+            def pump() -> None:
+                for raw in proc.stderr:  # type: ignore[union-attr]
+                    ln = raw.decode(errors="replace").rstrip()
+                    lines.append(ln)
+                    if ln.strip() and (keep_debug or not _DEBUG_LINE.match(ln)):
+                        log(ln)
+
+            t = threading.Thread(target=pump, daemon=True)
+            t.start()
+            deadline = time.monotonic() + timeout
+            reason = ""
+            while proc.poll() is None:
+                if cancelled():
+                    reason = "cancelled"
+                elif time.monotonic() > deadline:
+                    reason = f"scanimage timed out after {timeout:.0f} s (killed)"
+                if reason:
+                    proc.kill()
+                    break
+                time.sleep(0.05)
+            proc.wait()
+            t.join(2)
     except FileNotFoundError as exc:
         raise ScanError(f"{cmd[0]!r} not found: install sane-utils and the "
                         "Dual III backend") from exc
-    except subprocess.TimeoutExpired as exc:
-        raise ScanError(f"scanimage timed out after {timeout:.0f} s") from exc
+    if reason:
+        raise ScanError(reason)
+    return Result(proc.returncode, "\n".join(lines))
 
 
-def scan_frame(s: ScanSettings, frame: int, out: Path) -> int:
+def scan_frame(s: ScanSettings, frame: int, out: Path,
+               log: Callable[[str], None] = lambda m: None,
+               cancelled: Callable[[], bool] = lambda: False) -> int:
     """Scan one frame into `out` (PNM). Returns the depth that was used."""
     depths = [16, 8] if s.depth == "auto" else [int(s.depth)]
     last = ""
     for i, depth in enumerate(depths):
         cmd = build_command(s, frame, depth)
-        res = _run(cmd, out, s.timeout)
-        err = res.stderr.decode(errors="replace").strip()
+        res = run_streamed(cmd, out, s.timeout, log, cancelled)
+        err = res.stderr.strip()
         if res.returncode == 0 and out.exists() and out.stat().st_size > 0:
             return depth
         last = last_error(err) or f"scanimage exit code {res.returncode}"
@@ -103,6 +148,22 @@ def scan_frame(s: ScanSettings, frame: int, out: Path) -> int:
         if not (i + 1 < len(depths) and re.search(r"mode|color", last, re.I)):
             break
     raise ScanError(last)
+
+
+def backend_calibrate(scanimage: str, device: str | None, timeout: float = 300.0,
+                      log: Callable[[str], None] = lambda m: None,
+                      cancelled: Callable[[], bool] = lambda: False) -> None:
+    """The backend's own calibration: with an EMPTY film holder, opening the
+    device (`scanimage --help`) makes the avision backend calibrate the
+    Dual III exactly the way the following scans expect it. Raises ScanError
+    if the holder is still inserted (the backend then skips it)."""
+    cmd = [scanimage] + (["-d", device] if device else []) + ["--help"]
+    res = run_streamed(cmd, None, timeout, log, cancelled)
+    if "film holder is inserted" in res.stderr:
+        raise ScanError("a film holder is still inserted: the calibration was skipped. "
+                        "Take the holder out and calibrate again.")
+    if res.returncode != 0:
+        raise ScanError(last_error(res.stderr) or f"scanimage exit code {res.returncode}")
 
 
 _DEVICE_LINE = re.compile(r"device\s+[`'\u2018]([^'\u2019]+)['\u2019]\s+is\s+an?\s+(.*)")

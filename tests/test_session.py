@@ -60,3 +60,29 @@ def test_scan_path_with_fake_scanimage(session, tmp_path):
     # no scanner: a missing scanimage binary must raise a clear error
     with pytest.raises(ValueError):
         session.acquire(["--scanimage", str(tmp_path / "missing"), "--frames", "1"])
+
+
+def test_session_flip_toggle(session, neg_frames, tmp_path):
+    import numpy as np
+    from PIL import Image
+    session.acquire(["--from-pnm", *map(str, neg_frames), "--frames", "3"])
+    session.preview()
+    a = np.asarray(Image.open(session.previews[2])).astype(int)
+    session.flip(2)
+    session.preview()
+    b = np.asarray(Image.open(session.previews[2])).astype(int)
+    assert np.abs(b - a[:, ::-1]).mean() < 2 and not np.array_equal(a, b)
+    session.flip(2)                       # toggled back
+    session.preview()
+    assert np.array_equal(np.asarray(Image.open(session.previews[2])).astype(int), a)
+    # with --flip given, the toggle un-mirrors
+    session.set_options(["--flip", "--from-pnm", *map(str, neg_frames)])
+    session.flip(1)
+    session.preview()
+    c = np.asarray(Image.open(session.previews[1])).astype(int)
+    session.flip(1)
+    session.preview()
+    d = np.asarray(Image.open(session.previews[1])).astype(int)
+    assert np.abs(c - d[:, ::-1]).mean() < 2
+    with pytest.raises(ValueError):
+        session.flip(9)

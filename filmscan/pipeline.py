@@ -20,6 +20,8 @@ class DevelopOptions:
     film: str = "color-neg"
     extra_rotation: int = 0                      # degrees cw, after the fixed 90
     frame_rotation: dict[int, int] = field(default_factory=dict)
+    flip: bool = False                           # mirror left-right, after rotating
+    frame_flip: dict[int, bool] = field(default_factory=dict)  # per frame, overrides flip
     base: tuple[float, float, float] | None = None  # raw 16-bit values
     base_pct: float = 99.0
     levels_scope: str = "strip"                  # "strip" or "frame"
@@ -119,6 +121,8 @@ def develop_strip(inputs: list[tuple[int, Path]], outdir: Path, prefix: str,
         turns = frame_turns(n, opt)
         if turns:
             img = imaging.rotate(img, turns)
+        if opt.frame_flip.get(n, opt.flip):
+            img = np.ascontiguousarray(img[:, ::-1])
         num = (numbers or {}).get(n, n)
         x = imaging.develop_float(img, params)
         rgb = imaging.to_uint8(x)

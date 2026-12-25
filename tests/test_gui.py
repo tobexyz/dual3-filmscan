@@ -52,7 +52,8 @@ def test_gui_scanner_menu(root, tmp_path, monkeypatch):
     calls, errors = [], []
     monkeypatch.setattr(device, "upload_firmware", lambda path, log, **kw: (
         log("uploading"), calls.append(("fw", path))))
-    monkeypatch.setattr(device, "read_calibration", lambda log, **kw: (
+    import filmscan.gui_tk as g
+    monkeypatch.setattr(g, "run_backend_calibration", lambda log, cancelled=None: (
         log("dark ok"), calls.append(("cal",))))
     monkeypatch.setattr(filedialog, "askopenfilename", lambda **kw: str(tmp_path / "f.bin"))
     monkeypatch.setattr(filedialog, "askdirectory", lambda **kw: str(tmp_path))
@@ -76,10 +77,10 @@ def test_gui_scanner_menu(root, tmp_path, monkeypatch):
 
 def test_gui_calibration_before_first_scan(root, monkeypatch):
     from tkinter import messagebox
-    from filmscan import device
+    import filmscan.gui_tk as g
     from filmscan.gui_tk import App
     order = []
-    monkeypatch.setattr(device, "read_calibration", lambda log, **kw: order.append("cal"))
+    monkeypatch.setattr(g, "run_backend_calibration", lambda log, cancelled=None: order.append("cal"))
     monkeypatch.setattr(messagebox, "showinfo", lambda *a, **kw: order.append("insert"))
     answers = iter([None, True])
     monkeypatch.setattr(messagebox, "askyesnocancel", lambda *a, **kw: next(answers))
@@ -98,7 +99,7 @@ def test_gui_startup_detects_scanner_then_calibrates(root, monkeypatch):
     import filmscan.gui_tk as g
     order = []
     monkeypatch.setattr(g, "find_scanner", lambda: order.append("find") or "avision:libusb:001:031")
-    monkeypatch.setattr(g.device, "read_calibration", lambda log, **kw: order.append("cal"))
+    monkeypatch.setattr(g, "run_backend_calibration", lambda log, cancelled=None: order.append("cal"))
     monkeypatch.setattr(messagebox, "askyesnocancel", lambda *a, **kw: True)
     monkeypatch.setattr(messagebox, "showinfo", lambda *a, **kw: order.append("insert"))
     app = g.App(root)

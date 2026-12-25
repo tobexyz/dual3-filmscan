@@ -92,7 +92,8 @@ def test_qt_scanner_menu(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(QMessageBox, "critical", lambda *a: errors.append(a[-1]))
     monkeypatch.setattr(device, "upload_firmware", lambda path, log, **kw: (
         log("uploading"), calls.append(("fw", path))))
-    monkeypatch.setattr(device, "read_calibration", lambda log, **kw: (
+    import filmscan.gui_qt as g
+    monkeypatch.setattr(g, "run_backend_calibration", lambda log, cancelled=None: (
         log("dark ok"), calls.append(("cal",))))
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: (str(tmp_path / "f.bin"), ""))
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *a: str(tmp_path))
@@ -115,7 +116,7 @@ def test_qt_scanner_menu(qapp, tmp_path, monkeypatch):
     assert "dark ok" in w.log.toPlainText()
     monkeypatch.setattr(device, "read_calibration", lambda log, **kw: (_ for _ in ()).throw(
         device.DeviceError("no scanner")))
-    w._calibrate()
+    w._calibrate_raw()
     pump(qapp, lambda: errors)
     assert errors == ["no scanner"]
     w.close()
@@ -125,7 +126,8 @@ def test_qt_calibration_before_first_scan(qapp, monkeypatch):
     from filmscan import device
     from filmscan.gui_qt import MainWindow
     order = []
-    monkeypatch.setattr(device, "read_calibration", lambda log, **kw: order.append("cal"))
+    import filmscan.gui_qt as g
+    monkeypatch.setattr(g, "run_backend_calibration", lambda log, cancelled=None: order.append("cal"))
     w = MainWindow()
     monkeypatch.setattr(w, "_acquire", lambda: order.append("scan"))
     monkeypatch.setattr(w, "_tell_insert_holder", lambda: order.append("insert"))

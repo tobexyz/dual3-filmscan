@@ -31,6 +31,7 @@ class Session:
         self._tmp = Path(tempfile.mkdtemp(prefix="filmscan-gui-"))
         self.inputs: list[tuple[int, Path]] = []
         self.rotation: dict[int, int] = {}      # frame -> extra degrees cw
+        self.flipped: set[int] = set()          # frames whose mirroring is toggled
         self.args = None
         self.previews: dict[int, Path] = {}
 
@@ -41,6 +42,7 @@ class Session:
         args = parse_scan_args(self._tmp / "unused", extra)
         self.args = args
         self.rotation = {}
+        self.flipped = set()
         self.previews = {}
         if args.from_pnm:
             missing = [p for p in args.from_pnm if not p.is_file()]
@@ -66,6 +68,10 @@ class Session:
         opt.frame_rotation = {**opt.frame_rotation, **{
             n: (opt.frame_rotation.get(n, opt.extra_rotation) + d) % 360
             for n, d in self.rotation.items()}}
+        # effective mirroring: --flip, xor --flip-frame N, xor the GUI toggle
+        cli_toggled = set(opt.frame_flip)
+        opt.frame_flip = {n: opt.flip ^ (n in cli_toggled) ^ (n in self.flipped)
+                          for n, _ in self.inputs}
         if quality is not None:
             opt.quality = quality
         if tiff16 is not None:
@@ -85,6 +91,12 @@ class Session:
         if degrees % 90 or frame not in dict(self.inputs):
             raise ValueError("bad rotation or frame")
         self.rotation[frame] = (self.rotation.get(frame, 0) + degrees) % 360
+
+    def flip(self, frame: int) -> None:
+        """Mirror (or un-mirror) one frame left-right."""
+        if frame not in dict(self.inputs):
+            raise ValueError("bad frame")
+        self.flipped ^= {frame}
 
     # -- saving ----------------------------------------------------------
     def save(self, outdir: Path, name: str | None = None,
