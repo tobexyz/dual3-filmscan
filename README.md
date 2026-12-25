@@ -99,6 +99,18 @@ identical to `filmscan scan` with the same options. Every scanned frame is writt
 current frame. Changing film type or quality after scanning re-develops the
 raw scans on the next rotate/save, without scanning again.
 
+### The start sequence (needed once after every power-on)
+
+The backend initialises and calibrates the Dual III only when it opens the
+scanner with an **empty** film holder; with a holder inserted it skips that step
+and the scan then fails with `Error during device I/O`. The proven sequence
+(`tools/dual3-session.sh` in sane-backend-dual3) is: find the scanner, open it
+with an empty holder (`scanimage --help`), insert the holder, wait 20 s, scan.
+`filmscan scan --calibrate` does exactly that (it asks you to remove and insert
+the holder; `--settle S` sets the wait). The GUI does it at start and before the
+first scan (checkbox *Calibrate at start and before the first scan*, on by
+default). Do it once per power-on, not for every strip.
+
 ### Using a separately installed SANE
 
 `$FILMSCAN_SCANIMAGE` and `$FILMSCAN_DEVICE` set the defaults of `--scanimage`
@@ -124,7 +136,7 @@ filmscan firmware --force DS_Dual3.BIN          # upload even if the unit does n
 filmscan calibrate [--save PREFIX]              # read dark/white calibration data (empty holder)
 ```
 
-The calibration the GUI asks for is the backend's own: with an empty holder, opening the device with `scanimage --help` makes the avision backend calibrate the Dual III; with the holder still inserted it skips this and filmscan says so. `Scanner > Read raw calibration data` (and `filmscan calibrate`) is the diagnostic libusb helper; do not run it right before a scan. Every scanimage call is logged with its exact command line, stderr is streamed live into the log window, and a scan that exceeds `--timeout` (default 900 s per frame) is killed with a clear error. With *Calibrate at start and before the first scan* ticked (off by default), the GUI asks for a calibration at start and before the first scan of a session (remove the holder, calibrate, insert the holder; it can be skipped or switched off with the checkbox), and **Help > Quick guide** shows the whole procedure. Use the **Scanner** menu: *Upload firmware from file…*, *Upload
+The calibration the GUI asks for is the backend's own: with an empty holder, opening the device with `scanimage --help` makes the avision backend calibrate the Dual III; with the holder still inserted it skips this and filmscan says so. `Scanner > Read raw calibration data` (and `filmscan calibrate`) is the diagnostic libusb helper; do not run it right before a scan. Every scanimage call is logged with its exact command line, stderr is streamed live into the log window, and a scan that exceeds `--timeout` (default 900 s per frame) is killed with a clear error. With *Calibrate at start and before the first scan* ticked (the default), the GUI asks for a calibration at start and before the first scan of a session (remove the holder, calibrate, insert the holder; it can be skipped or switched off with the checkbox), and **Help > Quick guide** shows the whole procedure. Use the **Scanner** menu: *Upload firmware from file…*, *Upload
 firmware from Minolta software folder…* and *Read calibration data…*. The
 firmware file is searched by its MD5 (`4ff77c4a…`, 47900 bytes) and sent
 unmodified; the firmware itself is vendor software and is not part of this

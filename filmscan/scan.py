@@ -212,17 +212,25 @@ def scan_frame(s: ScanSettings, frame: int, out: Path,
 def backend_calibrate(scanimage: str, device: str | None, timeout: float = 300.0,
                       log: Callable[[str], None] = lambda m: None,
                       cancelled: Callable[[], bool] = lambda: False) -> None:
-    """The backend's own calibration: with an EMPTY film holder, opening the
-    device (`scanimage --help`) makes the avision backend calibrate the
-    Dual III exactly the way the following scans expect it. Raises ScanError
-    if the holder is still inserted (the backend then skips it)."""
+    """The backend's own calibration, which is also the Dual III's vendor
+    initialisation: with an EMPTY film holder, opening the device
+    (`scanimage --help`) makes the avision backend initialise and calibrate
+    the unit. Without this open at the start of a power-on session the scans
+    fail with I/O errors, because the backend skips the whole step when a
+    holder is inserted. Raises ScanError if the step did not run."""
     cmd = [scanimage] + (["-d", device] if device else []) + ["--help"]
-    res = run_streamed(cmd, None, timeout, log, cancelled)
-    if "film holder is inserted" in res.stderr:
-        raise ScanError("a film holder is still inserted: the calibration was skipped. "
-                        "Take the holder out and calibrate again.")
+    level = scan_debug_level()
+    res = run_streamed(cmd, None, timeout, log, cancelled,
+                       {"SANE_DEBUG_AVISION": level} if level != "0" else None)
+    if re.search(r"film holder is inserted|calibration skipped|calibration failed", res.stderr):
+        raise ScanError("a film holder is still inserted (or the calibration failed): the "
+                        "calibration was skipped. Take the holder out, switch the scanner "
+                        "off and on, and calibrate again.")
     if res.returncode != 0:
         raise ScanError(last_error(res.stderr) or f"scanimage exit code {res.returncode}")
+    if level != "0" and "early calibration" not in res.stderr:
+        raise ScanError("the calibration did not run (no 'early calibration' line in the "
+                        "backend output): is the Dual III backend installed?")
 
 
 _DEVICE_LINE = re.compile(r"device\s+[`'\u2018]([^'\u2019]+)['\u2019]\s+is\s+an?\s+(.*)")

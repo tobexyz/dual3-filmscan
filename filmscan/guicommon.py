@@ -1,6 +1,8 @@
 """Pieces shared by the Tk and Qt front ends (no toolkit imports)."""
 from __future__ import annotations
 
+SETTLE_SECONDS = 20   # wait after inserting the holder, as in the proven sequence
+
 FILMS = {"Colour negative": "color-neg", "B&W negative": "bw-neg", "Slide": "slide"}
 
 
@@ -77,7 +79,8 @@ CAL_REMOVE_TITLE = "Calibration"
 CAL_REMOVE_TEXT = ("Remove the film holder from the scanner, then press "
                    "\"Calibrate\". The dark and white reference is read without film.\n\n"
                    "Nothing is stored in the scanner. You can skip this step.")
-CAL_INSERT_TEXT = "Calibration finished. Insert the film holder with the strip now."
+CAL_INSERT_TEXT = ("Calibration finished. Insert the film holder with the strip now, "
+                   "then press OK. filmscan waits 20 seconds before the scan.")
 
 
 def find_scanner() -> str:

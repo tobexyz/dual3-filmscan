@@ -314,8 +314,9 @@ def test_hanging_scanimage_is_killed_with_clear_error(tmp_path):
         scan_frame(ScanSettings(scanimage=str(sc)), 1, tmp_path / "o.pnm", cancelled=lambda: True)
 
 
-def test_backend_calibration_via_help(tmp_path):
+def test_backend_calibration_via_help(tmp_path, monkeypatch):
     from filmscan.scan import ScanError, backend_calibrate
+    monkeypatch.setenv("FILMSCAN_SCAN_DEBUG", "0")
     ok = _script(tmp_path, "ok", 'sys.stdout.write("usage")\n')
     lines = []
     backend_calibrate(str(ok), "avision:x", log=lines.append)
@@ -527,3 +528,46 @@ def test_io_error_on_the_first_frame_is_an_error_with_instructions(tmp_path, mon
     with pytest.raises(Exception, match="Scanner not responding"):
         ses.acquire(["--frames", "2", "--scanimage", str(sc)])
     ses.close()
+
+
+def test_calibration_must_really_run(tmp_path):
+    from filmscan.scan import ScanError, backend_calibrate
+    did = _script(tmp_path, "did", 'sys.stderr.write("[20:00:00.1] [avision] sane_open: early calibration for film scanner.\\n")\n')
+    backend_calibrate(str(did), "d")
+    nothing = _script(tmp_path, "nothing", 'sys.stdout.write("usage")\n')
+    with pytest.raises(ScanError, match="did not run"):
+        backend_calibrate(str(nothing), "d")
+
+
+def test_start_sequence_asks_calibrates_waits_then_scans(tmp_path, monkeypatch, capsys):
+    """filmscan scan --calibrate = the proven hand sequence: holder out, scanimage --help,
+    holder in, settle, scan."""
+    events = []
+    monkeypatch.setattr(cli, "sleep_cancellable", lambda s, c=lambda: False: events.append(("wait", s)))
+    monkeypatch.setattr("builtins.input", lambda prompt="": events.append(("ask", prompt.split(",")[0])) or "")
+    monkeypatch.setenv("FAKE_L", LIST)
+    monkeypatch.delenv("FILMSCAN_DEVICE", raising=False)
+    neg = tmp_path / "frame.pnm"
+    write_pnm(neg, (scene_to_negative(make_scene()) * 255).astype(np.uint8))
+    sc = _script(tmp_path, "scanimage", f"""
+        import os
+        a = sys.argv[1:]
+        open({str(tmp_path / "calls.log")!r}, "a").write(" ".join(a) + "\\n")
+        if a == ["-L"]:
+            sys.stdout.write(os.environ["FAKE_L"]); sys.exit(0)
+        if a[-1] == "--help":
+            sys.stderr.write("[20:00:00.1] [avision] sane_open: early calibration for film scanner.\\n"); sys.exit(0)
+        sys.stdout.buffer.write(open({str(neg)!r}, "rb").read())
+    """)
+    rc = cli.main(["scan", str(tmp_path / "o"), "--frames", "1", "--calibrate", "--settle", "7",
+                   "--scanimage", str(sc)])
+    assert rc == 0
+    calls = (tmp_path / "calls.log").read_text().splitlines()
+    assert calls[0] == "-L" and calls[1].endswith("--help") and "--frame 1" in calls[2]
+    assert [e[0] for e in events] == ["ask", "ask", "wait"] and events[2] == ("wait", 7.0)
+    assert events[0][1].startswith("Take the film holder OUT")
+
+
+def test_scan_without_calibrate_prints_a_reminder(tmp_path, capsys):
+    cli.main(["scan", str(tmp_path / "o"), "--frames", "1", "--scanimage", str(tmp_path / "missing")])
+    assert "use --calibrate" in capsys.readouterr().err

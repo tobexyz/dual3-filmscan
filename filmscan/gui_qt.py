@@ -19,9 +19,10 @@ from PySide6.QtWidgets import (
     QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
     QSizePolicy, QSpinBox, QSplitter, QVBoxLayout, QWidget)
 
+from . import cli as _cli
 from . import device
 from .guicommon import (CAL_INSERT_TEXT, CAL_REMOVE_TEXT, CAL_REMOVE_TITLE, FILMS,
-                        GUIDE, GUIDE_TITLE, find_scanner, run_backend_calibration,
+                        GUIDE, GUIDE_TITLE, SETTLE_SECONDS, find_scanner, run_backend_calibration,
                         scan_args)
 from .session import Session
 
@@ -117,7 +118,7 @@ class MainWindow(QMainWindow):
         self.overwrite = QCheckBox("Allow overwriting existing files")
         self.flip_check = QCheckBox("Flip all frames horizontally (mirrored text)")
         self.calib_check = QCheckBox("Calibrate at start and before the first scan")
-        self.calib_check.setChecked(False)
+        self.calib_check.setChecked(True)
 
         self.scanner_label = QLabel("not checked yet")
         self.scanner_label.setWordWrap(True)
@@ -478,7 +479,7 @@ class MainWindow(QMainWindow):
             self.calibrated = True
             self._append("calibration data read.")
             self._tell_insert_holder()
-            then()
+            self._settle(then)
 
         if raw:
             work = lambda: device.read_calibration(sig.emit, cancelled=self.cancel.is_set)  # noqa: E731
@@ -496,6 +497,16 @@ class MainWindow(QMainWindow):
             then()
 
         self._run(lambda: result.append(find_scanner()), done)
+
+    def _settle(self, then: Callable[[], None]) -> None:
+        """Give the unit time after the holder was inserted (proven sequence)."""
+        sig = self.worker.log
+
+        def work() -> None:
+            sig.emit(f"waiting {SETTLE_SECONDS} s for the unit to settle")
+            _cli.sleep_cancellable(SETTLE_SECONDS, self.cancel.is_set)
+
+        self._run(work, then)
 
     def startup_check(self) -> None:
         """Called once after the window is shown."""

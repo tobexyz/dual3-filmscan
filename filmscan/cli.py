@@ -14,7 +14,7 @@ from pathlib import Path
 from . import __version__, device
 from .numbering import assign_numbers
 from .pipeline import DevelopOptions, develop_strip
-from .scan import (IO_ERROR, NOT_RESPONDING_HELP, ScanError, ScannerNotResponding,
+from .scan import (IO_ERROR, backend_calibrate, NOT_RESPONDING_HELP, ScanError, ScannerNotResponding,
                    ScanSettings, build_command, detect_device, scan_frame)
 
 
@@ -110,6 +110,13 @@ def build_parser() -> argparse.ArgumentParser:
                         "(open/I-O error); waits retry-wait, 2x, 4x ... (default 4)")
     g.add_argument("--retry-wait", type=float, default=5.0, metavar="S",
                    help="first wait before a retry (default 5 s)")
+    g.add_argument("--calibrate", action="store_true",
+                   help="do the proven start sequence first: asks you to take the film holder "
+                        "OUT, calibrates/initialises the unit (scanimage --help), asks you to "
+                        "insert the holder, waits --settle seconds. Needed once after every "
+                        "power-on, otherwise scans fail with I/O errors")
+    g.add_argument("--settle", type=float, default=20.0, metavar="S",
+                   help="seconds to wait after inserting the holder (default 20)")
     g.add_argument("--timeout", type=float, default=900.0, help="seconds per frame")
     g.add_argument("--scanimage", default=os.environ.get("FILMSCAN_SCANIMAGE", "scanimage"),
                    help="path of scanimage (default: $FILMSCAN_SCANIMAGE, else scanimage)")
@@ -256,6 +263,20 @@ def run_scan(args: argparse.Namespace, rawdir: Path,
     return got
 
 
+def start_sequence(args: argparse.Namespace, log, ask=None) -> None:
+    """The sequence that is proven on the hardware: calibrate with an EMPTY holder,
+    then insert the holder and wait."""
+    ask = ask or input
+    ask("Take the film holder OUT of the scanner, then press Enter ... ")
+    device = args.device or detect_device(args.scanimage, refresh=True, log=log)
+    log(f"scanner: {device or 'default device'}")
+    backend_calibrate(args.scanimage, device, log=log)
+    log("calibration: OK")
+    ask("Insert the film holder with the strip now, then press Enter ... ")
+    log(f"waiting {args.settle:g} s for the unit to settle")
+    sleep_cancellable(args.settle)
+
+
 def develop_options(args: argparse.Namespace) -> DevelopOptions:
     """DevelopOptions from parsed `scan` arguments (shared with the GUI)."""
     return DevelopOptions(
@@ -300,6 +321,11 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
             inputs = list(enumerate(args.from_pnm, start=1))
         else:
+            if args.calibrate and not args.dry_run:
+                start_sequence(args, log)
+            elif not args.dry_run:
+                log("note: once after every power-on the unit must be calibrated with an EMPTY "
+                    "holder (use --calibrate), otherwise the scan fails with I/O errors")
             if args.keep_raw:
                 rawdir = args.outdir / "raw"
                 rawdir.mkdir(exist_ok=True)

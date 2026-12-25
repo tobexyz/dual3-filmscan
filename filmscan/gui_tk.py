@@ -16,9 +16,10 @@ from typing import Callable
 
 from PIL import Image, ImageTk
 
+from . import cli as _cli
 from . import device
 from .guicommon import (CAL_INSERT_TEXT, CAL_REMOVE_TEXT, CAL_REMOVE_TITLE, FILMS,
-                        GUIDE, GUIDE_TITLE, find_scanner, run_backend_calibration,
+                        GUIDE, GUIDE_TITLE, SETTLE_SECONDS, find_scanner, run_backend_calibration,
                         scan_args)
 from .session import Session
 
@@ -56,7 +57,7 @@ class App(ttk.Frame):
         self.sixteen = tk.BooleanVar(value=False)
         self.focus = tk.StringVar(value="")
         self.resolution = tk.StringVar(value="2820")
-        self.calib = tk.BooleanVar(value=False)
+        self.calib = tk.BooleanVar(value=True)
         self.flip = tk.BooleanVar(value=False)
         self.scanner = tk.StringVar(value="not checked yet")
         self.status = tk.StringVar(value="Ready.")
@@ -373,7 +374,7 @@ class App(ttk.Frame):
             self.calibrated = True
             self._append("calibration data read.")
             self._tell_insert_holder()
-            self.q.put(then)   # after the busy flag has been cleared
+            self.q.put(lambda: self._settle(then))   # after the busy flag has been cleared
 
         if raw:
             work = lambda: device.read_calibration(self._log, cancelled=self.cancel.is_set)  # noqa: E731
@@ -391,6 +392,14 @@ class App(ttk.Frame):
             self.q.put(then)
 
         self._run(lambda: result.append(find_scanner()), done)
+
+    def _settle(self, then: Callable[[], None]) -> None:
+        """Give the unit time after the holder was inserted (proven sequence)."""
+        def work() -> None:
+            self._log(f"waiting {SETTLE_SECONDS} s for the unit to settle")
+            _cli.sleep_cancellable(SETTLE_SECONDS, self.cancel.is_set)
+
+        self._run(work, lambda: self.q.put(then))
 
     def startup_check(self) -> None:
         """Called once after the window is shown."""
