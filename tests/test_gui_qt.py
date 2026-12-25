@@ -186,3 +186,28 @@ def test_qt_16bit_checkbox_ticks_tiff(qapp):
     w.sixteen.setChecked(False)
     assert w.tiff16.isChecked()           # an explicit TIFF choice stays
     w.close()
+
+
+def test_qt_keepalive_runs_after_calibration_until_the_scan(qapp, monkeypatch):
+    import filmscan.gui_qt as g
+    from filmscan.gui_qt import MainWindow
+    events = []
+
+    class FakeKA:
+        def start(self): events.append("start"); return self
+        def stop(self): events.append("stop")
+
+    monkeypatch.setattr(g, "make_keepalive", lambda log: FakeKA())
+    monkeypatch.setattr(g, "run_backend_calibration", lambda log, cancelled=None: events.append("cal"))
+    w = MainWindow()
+    monkeypatch.setattr(w, "_ask_remove_holder", lambda: "go")
+    monkeypatch.setattr(w, "_tell_insert_holder", lambda: events.append("insert"))
+    monkeypatch.setattr(w.session, "acquire", lambda *a, **k: (_ for _ in ()).throw(ValueError("stop")))
+    monkeypatch.setattr(QMessageBox, "critical", lambda *a: None)
+    w._calibrate()
+    pump(qapp, lambda: not w.busy and events[:3] == ["cal", "start", "insert"])
+    assert "stop" not in events                       # idles with the keep-alive running
+    w._acquire()                                      # the scan starts: stop it first
+    assert events.index("stop") > events.index("start")
+    pump(qapp, lambda: not w.busy)
+    w.close()

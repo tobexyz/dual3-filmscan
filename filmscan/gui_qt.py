@@ -22,8 +22,8 @@ from PySide6.QtWidgets import (
 from . import cli as _cli
 from . import device
 from .guicommon import (CAL_INSERT_TEXT, CAL_REMOVE_TEXT, CAL_REMOVE_TITLE, FILMS,
-                        GUIDE, GUIDE_TITLE, SETTLE_SECONDS, find_scanner, run_backend_calibration,
-                        scan_args)
+                        GUIDE, GUIDE_TITLE, SETTLE_SECONDS, find_scanner,
+                        make_keepalive, run_backend_calibration, scan_args)
 from .session import Session
 
 THUMB = 150
@@ -306,6 +306,7 @@ class MainWindow(QMainWindow):
             self._acquire()
 
     def _acquire(self) -> None:
+        self._stop_keepalive()
         extra = self._extra_args()
         out = Path(self.outdir.text()).expanduser()
         sig = self.worker.log
@@ -425,6 +426,7 @@ class MainWindow(QMainWindow):
             self._upload_firmware(path)
 
     def _upload_firmware(self, path: str) -> None:
+        self._stop_keepalive()
         sig = self.worker.log
         self._run(lambda: device.upload_firmware(Path(path), sig.emit, cancelled=self.cancel.is_set),
                   lambda: self._append("firmware upload finished."))
@@ -462,6 +464,7 @@ class MainWindow(QMainWindow):
         self._calibration_flow(lambda: None, raw=True)
 
     def _calibration_flow(self, then: Callable[[], None], raw: bool = False) -> None:
+        self._stop_keepalive()
         """Ask to remove the holder, read the calibration data, ask to insert
         the holder again; then call `then`. Cancel stops everything, skip
         goes on without calibrating."""
@@ -477,6 +480,8 @@ class MainWindow(QMainWindow):
 
         def done() -> None:
             self.calibrated = True
+            if not raw:
+                self._start_keepalive()    # until the scan starts (max 10 min)
             self._append("calibration data read.")
             self._tell_insert_holder()
             self._settle(then)
@@ -488,6 +493,7 @@ class MainWindow(QMainWindow):
         self._run(work, done)
 
     def _refresh_device(self, then: Callable[[], None] = lambda: None) -> None:
+        self._stop_keepalive()
         self.scanner_label.setText("looking for the scanner …")
         result: list[str] = []
 
@@ -497,6 +503,18 @@ class MainWindow(QMainWindow):
             then()
 
         self._run(lambda: result.append(find_scanner()), done)
+
+    # -- keep the scanner awake while filmscan idles (it sleeps after ~40 s) ---
+    def _start_keepalive(self) -> None:
+        self._stop_keepalive()
+        self.keepalive = make_keepalive(self.worker.log.emit)
+        self.keepalive.start()
+
+    def _stop_keepalive(self) -> None:
+        ka = getattr(self, "keepalive", None)
+        if ka is not None:
+            ka.stop()
+            self.keepalive = None
 
     def _settle(self, then: Callable[[], None]) -> None:
         """Give the unit time after the holder was inserted (proven sequence)."""
@@ -517,6 +535,7 @@ class MainWindow(QMainWindow):
         self._refresh_device(calibrate)
 
     def closeEvent(self, ev) -> None:  # noqa: N802
+        self._stop_keepalive()
         self.session.close()
         super().closeEvent(ev)
 

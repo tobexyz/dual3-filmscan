@@ -108,3 +108,27 @@ def test_gui_startup_detects_scanner_then_calibrates(root, monkeypatch):
     app.startup_check()
     _pump(app, root, lambda: order == ["find", "cal", "insert"] and not app.busy)
     assert app.scanner.get() == "avision:libusb:001:031"
+
+
+def test_gui_keepalive_runs_after_calibration_until_the_scan(root, monkeypatch):
+    from tkinter import messagebox
+    import filmscan.gui_tk as g
+    events = []
+
+    class FakeKA:
+        def start(self): events.append("start"); return self
+        def stop(self): events.append("stop")
+
+    monkeypatch.setattr(g, "make_keepalive", lambda log: FakeKA())
+    monkeypatch.setattr(g, "run_backend_calibration", lambda log, cancelled=None: events.append("cal"))
+    monkeypatch.setattr(messagebox, "askyesnocancel", lambda *a, **kw: True)
+    monkeypatch.setattr(messagebox, "showinfo", lambda *a, **kw: events.append("insert"))
+    monkeypatch.setattr(messagebox, "showerror", lambda *a, **kw: None)
+    app = g.App(root)
+    monkeypatch.setattr(app.session, "acquire", lambda *a, **k: (_ for _ in ()).throw(ValueError("x")))
+    app._calibrate()
+    _pump(app, root, lambda: not app.busy and events[:3] == ["cal", "start", "insert"])
+    assert "stop" not in events[:3]
+    app._acquire()
+    assert events.index("stop") > events.index("start")
+    _pump(app, root, lambda: not app.busy)

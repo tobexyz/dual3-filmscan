@@ -110,3 +110,13 @@ def run_backend_calibration(log, cancelled=lambda: False) -> None:
     dev = os.environ.get("FILMSCAN_DEVICE") or detect_device(scanimage)
     log(f"scanner: {dev or 'default device'}")
     backend_calibrate(scanimage, dev, log=log, cancelled=cancelled)
+
+
+def make_keepalive(log):
+    """A (not yet started) keep-alive for the detected device; does nothing
+    when no device is known."""
+    import os
+
+    from .scan import KeepAlive, cached_device
+    scanimage = os.environ.get("FILMSCAN_SCANIMAGE", "scanimage")
+    return KeepAlive(scanimage, cached_device(scanimage), log=log)

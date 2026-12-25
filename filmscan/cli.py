@@ -14,7 +14,7 @@ from pathlib import Path
 from . import __version__, device
 from .numbering import assign_numbers
 from .pipeline import DevelopOptions, develop_strip
-from .scan import (IO_ERROR, OPEN_FAILED, backend_calibrate, NOT_RESPONDING_HELP, ScanError, ScannerNotResponding,
+from .scan import (IO_ERROR, KeepAlive, OPEN_FAILED, backend_calibrate, NOT_RESPONDING_HELP, ScanError, ScannerNotResponding,
                    ScanSettings, build_command, detect_device, scan_frame)
 
 
@@ -219,7 +219,8 @@ def run_scan(args: argparse.Namespace, rawdir: Path,
             continue
         if not first and args.pause > 0:
             log(f"waiting {args.pause:g} s for the scanner to settle")
-            sleep_cancellable(args.pause, cancelled)
+            with KeepAlive(args.scanimage, settings.device):
+                sleep_cancellable(args.pause, cancelled)
         first = False
         log(f"frame {n}: scanning (can take a minute or two)")
         depth = None
@@ -259,14 +260,16 @@ def run_scan(args: argparse.Namespace, rawdir: Path,
                 wait = args.retry_wait * 2 ** attempt
                 log(f"frame {n}: scanner busy ({exc}); waiting {wait:g} s, "
                     f"retry {attempt + 1}/{args.retries}")
-                sleep_cancellable(wait, cancelled)
+                with KeepAlive(args.scanimage, settings.device):
+                    sleep_cancellable(wait, cancelled)
                 attempt += 1
         if depth is None:
             continue
         log(f"frame {n}: ok ({depth} bit), raw scan: {out}")
         got.append((n, out))
         if on_frame:
-            on_frame(n, out)
+            with KeepAlive(args.scanimage, settings.device):   # the preview can take a while
+                on_frame(n, out)
     return got
 
 
@@ -279,9 +282,11 @@ def start_sequence(args: argparse.Namespace, log, ask=None) -> None:
     log(f"scanner: {device or 'default device'}")
     backend_calibrate(args.scanimage, device, log=log)
     log("calibration: OK")
-    ask("Insert the film holder with the strip now, then press Enter ... ")
-    log(f"waiting {args.settle:g} s for the unit to settle")
-    sleep_cancellable(args.settle)
+    # until the scan starts the unit must not fall asleep (waiting for the user, settling)
+    with KeepAlive(args.scanimage, device, log=log):
+        ask("Insert the film holder with the strip now, then press Enter ... ")
+        log(f"waiting {args.settle:g} s for the unit to settle")
+        sleep_cancellable(args.settle)
 
 
 def develop_options(args: argparse.Namespace) -> DevelopOptions:

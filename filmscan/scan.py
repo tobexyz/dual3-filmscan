@@ -291,3 +291,83 @@ def detect_device(scanimage: str = "scanimage", timeout: float = 120.0,
     log(f"scanimage -L finished after {time.monotonic() - started:.1f} s")
     _device_cache[scanimage] = dev
     return dev
+
+
+# The Dual III falls asleep after 40-60 s without commands and then needs a minute to
+# answer again (or does not answer at all). A short `scanimage --help` every 15 s keeps
+# it awake while filmscan itself is not scanning.
+KEEPALIVE_INTERVAL = 15.0
+KEEPALIVE_MAX_SECONDS = 600.0
+
+
+def cached_device(scanimage: str = "scanimage") -> str | None:
+    """The device name found earlier, or $FILMSCAN_DEVICE; never asks the scanner."""
+    return os.environ.get("FILMSCAN_DEVICE") or _device_cache.get(scanimage)
+
+
+class KeepAlive:
+    """Background `scanimage -d DEV --help` (output discarded) every `interval`
+    seconds until `stop()` (or `max_seconds`). stop() waits for a ping that is
+    in flight, so a real scan never overlaps with a ping. Does nothing without
+    a device. Use as a context manager around idle time, never around a scan."""
+
+    def __init__(self, scanimage: str, device: str | None,
+                 interval: float | None = None, max_seconds: float | None = None,
+                 log: Callable[[str], None] = lambda m: None,
+                 ping_timeout: float = 90.0) -> None:
+        self.scanimage, self.device, self.log = scanimage, device, log
+        self.interval = KEEPALIVE_INTERVAL if interval is None else interval
+        self.max_seconds = KEEPALIVE_MAX_SECONDS if max_seconds is None else max_seconds
+        self.ping_timeout = ping_timeout
+        self.pings = 0
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> "KeepAlive":
+        if self.device and self._thread is None:
+            self.log(f"keeping the scanner awake (scanimage --help every {self.interval:g} s "
+                     f"until the scan starts, at most {self.max_seconds / 60:g} min)")
+            self._thread = threading.Thread(target=self._run, daemon=True)
+            self._thread.start()
+        return self
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(self.ping_timeout + 5)
+            self._thread = None
+
+    def __enter__(self) -> "KeepAlive":
+        return self.start()
+
+    def __exit__(self, *exc) -> None:
+        self.stop()
+
+    def _run(self) -> None:
+        end = time.monotonic() + self.max_seconds
+        while not self._stop.wait(self.interval):
+            if time.monotonic() > end:
+                self.log("keep-alive stopped (time limit reached)")
+                return
+            self._ping()
+
+    def _ping(self) -> None:
+        cmd = [self.scanimage, "-d", str(self.device), "--help"]
+        try:
+            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, env=scan_env())
+        except OSError:
+            return
+        self.pings += 1
+        started = time.monotonic()
+        stop_seen: float | None = None
+        while proc.poll() is None:
+            if self._stop.is_set() and stop_seen is None:
+                stop_seen = time.monotonic()
+            # give a ping that is already running time to finish; never leave it behind
+            if (stop_seen is not None and time.monotonic() - stop_seen > 30) or \
+                    time.monotonic() - started > self.ping_timeout:
+                proc.kill()
+                break
+            time.sleep(0.05)
+        proc.wait()

@@ -19,7 +19,7 @@ from PIL import Image, ImageTk
 from . import cli as _cli
 from . import device
 from .guicommon import (CAL_INSERT_TEXT, CAL_REMOVE_TEXT, CAL_REMOVE_TITLE, FILMS,
-                        GUIDE, GUIDE_TITLE, SETTLE_SECONDS, find_scanner, run_backend_calibration,
+                        GUIDE, GUIDE_TITLE, SETTLE_SECONDS, find_scanner, make_keepalive, run_backend_calibration,
                         scan_args)
 from .session import Session
 
@@ -235,6 +235,7 @@ class App(ttk.Frame):
             self._acquire()
 
     def _acquire(self) -> None:
+        self._stop_keepalive()
         extra = self._extra_args()
         out = Path(self.outdir.get()).expanduser()
         for w in self.strip.winfo_children():
@@ -329,6 +330,7 @@ class App(ttk.Frame):
             self._upload_firmware(path)
 
     def _upload_firmware(self, path: str) -> None:
+        self._stop_keepalive()
         self._run(lambda: device.upload_firmware(Path(path), self._log, cancelled=self.cancel.is_set),
                   lambda: self._append("firmware upload finished."))
 
@@ -359,6 +361,7 @@ class App(ttk.Frame):
         self._calibration_flow(lambda: None, raw=True)
 
     def _calibration_flow(self, then: Callable[[], None], raw: bool = False) -> None:
+        self._stop_keepalive()
         """Ask to remove the holder, read the calibration data, ask to insert
         the holder again; then call `then`."""
         ans = self._ask_remove_holder()
@@ -372,6 +375,8 @@ class App(ttk.Frame):
 
         def done() -> None:
             self.calibrated = True
+            if not raw:
+                self._start_keepalive()    # until the scan starts (max 10 min)
             self._append("calibration data read.")
             self._tell_insert_holder()
             self.q.put(lambda: self._settle(then))   # after the busy flag has been cleared
@@ -383,6 +388,7 @@ class App(ttk.Frame):
         self._run(work, done)
 
     def _refresh_device(self, then: Callable[[], None] = lambda: None) -> None:
+        self._stop_keepalive()
         self.scanner.set("looking for the scanner …")
         result: list[str] = []
 
@@ -392,6 +398,18 @@ class App(ttk.Frame):
             self.q.put(then)
 
         self._run(lambda: result.append(find_scanner()), done)
+
+    # -- keep the scanner awake while filmscan idles (it sleeps after ~40 s) ---
+    def _start_keepalive(self) -> None:
+        self._stop_keepalive()
+        self.keepalive = make_keepalive(self._log)
+        self.keepalive.start()
+
+    def _stop_keepalive(self) -> None:
+        ka = getattr(self, "keepalive", None)
+        if ka is not None:
+            ka.stop()
+            self.keepalive = None
 
     def _settle(self, then: Callable[[], None]) -> None:
         """Give the unit time after the holder was inserted (proven sequence)."""
@@ -410,6 +428,7 @@ class App(ttk.Frame):
         self._refresh_device(calibrate)
 
     def _close(self) -> None:
+        self._stop_keepalive()
         self.session.close()
         self.master.destroy()
 

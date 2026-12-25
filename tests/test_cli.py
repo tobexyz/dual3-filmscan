@@ -639,3 +639,90 @@ def test_backend_message_scanner_not_responding_stops_the_strip(tmp_path, monkey
     rc = cli.main(["scan", str(tmp_path / "o"), "--frames", "3", "--scanimage", str(sc)])
     assert rc == 1 and NOT_RESPONDING_HELP in capsys.readouterr().err
     assert len(cnt.read_text().split()) == 1
+
+
+def _ping_counter(tmp_path):
+    log = tmp_path / "pings"
+    sc = _script(tmp_path, "scanimage", f"""
+        open({str(log)!r}, "a").write(" ".join(sys.argv[1:]) + "\\n")
+    """)
+    return sc, log
+
+
+def test_keepalive_pings_until_stopped_and_never_after(tmp_path):
+    import time
+    from filmscan.scan import KeepAlive
+    sc, log = _ping_counter(tmp_path)
+    ka = KeepAlive(str(sc), "avision:libusb:001:031", interval=0.2).start()
+    time.sleep(1.1)
+    ka.stop()
+    n = len(log.read_text().splitlines())
+    assert 3 <= n <= 6 and all(l == "-d avision:libusb:001:031 --help" for l in log.read_text().splitlines())
+    time.sleep(0.6)
+    assert len(log.read_text().splitlines()) == n           # nothing after stop()
+
+
+def test_keepalive_without_device_does_nothing_and_has_a_time_limit(tmp_path):
+    import time
+    from filmscan.scan import KeepAlive
+    sc, log = _ping_counter(tmp_path)
+    with KeepAlive(str(sc), None, interval=0.05) as ka:
+        time.sleep(0.3)
+    assert ka._thread is None and not log.exists()
+    lines = []
+    ka = KeepAlive(str(sc), "d", interval=0.1, max_seconds=0.35, log=lines.append).start()
+    time.sleep(0.9)
+    assert any("time limit" in m for m in lines)
+    n = len(log.read_text().splitlines())
+    time.sleep(0.4)
+    ka.stop()
+    assert len(log.read_text().splitlines()) == n
+
+
+def test_keepalive_stop_waits_for_a_ping_in_flight(tmp_path):
+    import time
+    from filmscan.scan import KeepAlive
+    log = tmp_path / "t"
+    sc = _script(tmp_path, "scanimage", f"""
+        open({str(log)!r}, "a").write("start ")
+        time.sleep(0.6)
+        open({str(log)!r}, "a").write("end ")
+    """)
+    ka = KeepAlive(str(sc), "d", interval=0.1).start()
+    time.sleep(0.4)           # a ping is running now
+    ka.stop()
+    assert log.read_text().endswith("end ")          # stop() returned only after it finished
+    assert log.read_text().count("start") == log.read_text().count("end")
+
+
+def test_start_sequence_keeps_the_unit_awake_while_waiting(tmp_path, monkeypatch):
+    import time
+    from filmscan import scan
+    monkeypatch.setattr(scan, "KEEPALIVE_INTERVAL", 0.1)
+    monkeypatch.setenv("FAKE_L", LIST)
+    monkeypatch.delenv("FILMSCAN_DEVICE", raising=False)
+    calls = tmp_path / "calls"
+    sc = _script(tmp_path, "scanimage", f"""
+        import os
+        a = sys.argv[1:]
+        open({str(calls)!r}, "a").write(" ".join(a) + "\\n")
+        if a == ["-L"]:
+            sys.stdout.write(os.environ["FAKE_L"])
+        elif a[-1] == "--help":
+            sys.stderr.write("[20:00:00.1] [avision] sane_open: early calibration for film scanner.\\n")
+    """)
+    asked = []
+
+    def ask(prompt):
+        asked.append(prompt)
+        if len(asked) == 2:         # the user needs a moment to insert the holder
+            time.sleep(0.7)
+
+    args = cli.build_parser().parse_args(["scan", str(tmp_path / "o"), "--scanimage", str(sc),
+                                          "--settle", "0"])
+    cli.start_sequence(args, lambda m: None, ask)
+    after_calibration = calls.read_text().splitlines()[2:]      # -L, calibration --help, then pings
+    assert len(after_calibration) >= 3 and all(l.endswith("--help") for l in after_calibration)
+    n = len(calls.read_text().splitlines())
+    time.sleep(0.4)
+    assert len(calls.read_text().splitlines()) == n              # stopped before the scan starts
