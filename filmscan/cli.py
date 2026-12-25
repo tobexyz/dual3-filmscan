@@ -80,12 +80,11 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--depth", choices=["auto", "16", "8"], default="8",
                    help="8: --mode Color (default); 16: --mode '16bit Color' (not verified "
                         "on the Dual III yet); auto: 16 bit, 8 bit if the mode is refused")
-    g.add_argument("--autofocus", action="store_true",
-                   help="pass --autofocus=yes to the backend (OFF by default: not verified "
-                        "on the Dual III yet)")
+    g.add_argument("--autofocus", action=argparse.BooleanOptionalAction, default=True,
+                   help="pass --autofocus=yes to the backend (default on; "
+                        "--no-autofocus to turn it off)")
     g.add_argument("--focus", type=int, metavar="N",
                    help="manual focus value (--focus N of the backend)")
-    g.add_argument("--no-autofocus", action="store_true", help=argparse.SUPPRESS)
     g.add_argument("--timeout", type=float, default=900.0, help="seconds per frame")
     g.add_argument("--scanimage", default=os.environ.get("FILMSCAN_SCANIMAGE", "scanimage"),
                    help="path of scanimage (default: $FILMSCAN_SCANIMAGE, else scanimage)")
@@ -173,7 +172,7 @@ def run_scan(args: argparse.Namespace, rawdir: Path,
                 "no avision scanner listed by scanimage -L: using scanimage's default "
                 "(is it switched on, and the firmware loaded?)")
     settings = ScanSettings(device, args.resolution, args.depth,
-                            args.autofocus and not args.no_autofocus, args.timeout,
+                            args.autofocus, args.timeout,
                             args.scanimage, args.focus)
     got: list[tuple[int, Path]] = []
     for n in args.frames:

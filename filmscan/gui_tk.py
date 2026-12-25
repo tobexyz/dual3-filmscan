@@ -52,7 +52,7 @@ class App(ttk.Frame):
         self.quality = tk.IntVar(value=95)
         self.keep_raw = tk.BooleanVar(value=False)
         self.tiff16 = tk.BooleanVar(value=False)
-        self.autofocus = tk.BooleanVar(value=False)
+        self.autofocus = tk.BooleanVar(value=True)
         self.sixteen = tk.BooleanVar(value=False)
         self.focus = tk.StringVar(value="")
         self.resolution = tk.StringVar(value="2820")
@@ -89,7 +89,7 @@ class App(ttk.Frame):
             row=r, column=0, sticky="w")
         ttk.Checkbutton(f, text="Also 16 bit TIFF", variable=self.tiff16).grid(
             row=r, column=1, sticky="w")
-        ttk.Checkbutton(f, text="Autofocus (experimental)", variable=self.autofocus).grid(
+        ttk.Checkbutton(f, text="Autofocus", variable=self.autofocus).grid(
             row=r, column=2, sticky="w")
         ttk.Label(f, text="First number (empty = continue)").grid(
             row=r, column=3, columnspan=2, sticky="e")
