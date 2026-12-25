@@ -125,7 +125,7 @@ class MainWindow(QMainWindow):
         self.scanner_label.setWordWrap(True)
         self.scanner_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.btn_refresh = QPushButton("Refresh")
-        self.btn_refresh.clicked.connect(self._refresh_device)
+        self.btn_refresh.clicked.connect(lambda _checked=False: self._refresh_device())
         dev_row = QHBoxLayout()
         dev_row.addWidget(self.scanner_label, 1)
         dev_row.addWidget(self.btn_refresh)
@@ -374,6 +374,11 @@ class MainWindow(QMainWindow):
         self._append(f"{len(self.pixmaps)} frame(s) ready. Raw scans are already in "
                      f"{Path(self.outdir.text()) / 'raw'}; rotate/flip if needed, then press Save JPEGs.")
         self._set_busy(False)
+        if self.session.problems:
+            msg = "\n\n".join(self.session.problems)
+            self.session.problems = []
+            self._append("error: " + msg)
+            QMessageBox.critical(self, "filmscan: scan problem", msg)
 
     def _current_frame(self) -> int | None:
         item = self.thumbs.currentItem()

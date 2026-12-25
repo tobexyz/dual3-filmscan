@@ -55,6 +55,7 @@ class Session:
         args = parse_scan_args(self._tmp / "unused", extra)
         self.args = args
         self.raw_outdir = None
+        self.problems = []
         self.numbers = None
         self.rotation = {}
         self.flipped = set()
@@ -94,7 +95,8 @@ class Session:
             if on_preview:
                 on_preview(n)
 
-        self.inputs = run_scan(args, rawdir, log, cancelled, self.numbers, frame_done)
+        self.inputs = run_scan(args, rawdir, log, cancelled, self.numbers, frame_done,
+                               self.problems)
         if not self.inputs:
             raise ValueError("no frame could be scanned")
 

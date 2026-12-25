@@ -281,6 +281,11 @@ class App(ttk.Frame):
             self._add_cell(n, path)
         self._append(f"{len(self.session.previews)} frame(s) ready. Raw scans are already in "
                      f"{Path(self.outdir.get()) / 'raw'}; rotate/flip if needed, then press Save JPEGs.")
+        if self.session.problems:
+            msg = "\n\n".join(self.session.problems)
+            self.session.problems = []
+            self._append("error: " + msg)
+            messagebox.showerror("filmscan: scan problem", msg)
 
     def _rotate(self, frame: int, degrees: int) -> None:
         if self.busy:

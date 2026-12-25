@@ -186,11 +186,16 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def last_line(msg: str) -> str:
+    lines = [l for l in msg.strip().splitlines() if l.strip()]
+    return lines[-1] if lines else msg
+
+
 def run_scan(args: argparse.Namespace, rawdir: Path,
              log=lambda m: print(m, file=sys.stderr),
              cancelled=lambda: False,
              numbers: dict[int, int] | None = None,
-             on_frame=None) -> list[tuple[int, Path]]:
+             on_frame=None, problems: list[str] | None = None) -> list[tuple[int, Path]]:
     """Scan the frames of `args`. `on_frame(n, path)` is called right after
     each successfully scanned frame (the GUI shows it at once)."""
     device = args.device
@@ -251,11 +256,16 @@ def run_scan(args: argparse.Namespace, rawdir: Path,
                     # prolongs the hang, so the whole strip stops here
                     log(f"frame {n}: {msg}")
                     log(NOT_RESPONDING_HELP)
+                    if problems is not None:
+                        problems.append(f"Frame {n} failed, the strip was stopped: "
+                                        f"{last_line(msg)}\n\n{NOT_RESPONDING_HELP}")
                     if not got:
                         raise ScannerNotResponding(NOT_RESPONDING_HELP) from exc
                     return got           # keep what is already scanned
                 if attempt >= args.retries or not RETRYABLE.search(msg) or cancelled():
                     log(f"frame {n}: FAILED, skipped: {exc}")
+                    if problems is not None:
+                        problems.append(f"Frame {n} failed and was skipped: {last_line(msg)}")
                     break
                 wait = args.retry_wait * 2 ** attempt
                 log(f"frame {n}: scanner busy ({exc}); waiting {wait:g} s, "

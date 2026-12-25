@@ -267,3 +267,14 @@ def test_qt_gui_flow_never_overlaps_scanimage_runs(qapp, tmp_path, monkeypatch):
     assert open_runs == 0 and scan_start is not None and last_ping_end < scan_start
     assert any("keep-alive ping" in l for l in log)
     w.close()
+
+
+def test_refresh_button_click_does_not_pass_its_bool_as_callback(qapp, monkeypatch):
+    from filmscan.gui_qt import MainWindow
+    import filmscan.gui_qt as g
+    monkeypatch.setattr(g, "find_scanner", lambda: "avision:libusb:001:001")
+    w = MainWindow()
+    w.btn_refresh.click()
+    pump(qapp, lambda: not w.busy)
+    assert "avision:libusb:001:001" in w.scanner_label.text()
+    w.close()
