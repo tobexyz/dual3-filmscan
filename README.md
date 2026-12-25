@@ -49,7 +49,7 @@ filmscan scan out/ --film slide
 filmscan scan out/ --dry-run
 
 # develop existing raw scans (no scanner needed), e.g. from scanimage
-scanimage --format=pnm --mode Color --depth 16 --resolution 2820 --frame 3 > t0.pnm
+scanimage --format=pnm --mode "16bit Color" --resolution 2820 --frame 3 > t0.pnm
 filmscan scan out/ --from-pnm t0.pnm
 ```
 
