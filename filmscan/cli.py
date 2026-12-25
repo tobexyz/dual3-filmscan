@@ -14,11 +14,13 @@ from pathlib import Path
 from . import __version__, device
 from .numbering import assign_numbers
 from .pipeline import DevelopOptions, develop_strip
-from .scan import ScanError, ScanSettings, build_command, detect_device, scan_frame
+from .scan import (IO_ERROR, NOT_RESPONDING_HELP, ScanError, ScannerNotResponding,
+                   ScanSettings, build_command, detect_device, scan_frame)
 
 
-# failures worth waiting for: the unit is still busy after the previous frame
-RETRYABLE = re.compile(r"open of device|device I/O|busy", re.I)
+# failures worth waiting for: the unit says it is busy / not ready. An I/O error is not
+# one of them: the unit does not answer any more and needs a power cycle
+RETRYABLE = re.compile(r"busy|not ready", re.I)
 
 
 STALE_DEVICE = re.compile(r"Invalid argument|No such|not found|Access denied", re.I)
@@ -222,6 +224,12 @@ def run_scan(args: argparse.Namespace, rawdir: Path,
                 depth = scan_frame(settings, n, out, log, cancelled)
                 break
             except ScanError as exc:
+                if IO_ERROR.search(str(exc)):
+                    log(f"frame {n}: {exc}")
+                    log(NOT_RESPONDING_HELP)
+                    if not got:
+                        raise ScannerNotResponding(NOT_RESPONDING_HELP) from exc
+                    return got           # keep what is already scanned
                 if attempt >= args.retries or not RETRYABLE.search(str(exc)) or cancelled():
                     log(f"frame {n}: FAILED, skipped: {exc}")
                     break
@@ -305,7 +313,7 @@ def main(argv: list[str] | None = None) -> int:
                 log("error: no frame could be scanned")
                 return 1
         files = develop_strip(inputs, args.outdir, args.name, opt, log, numbers)
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, ScanError) as exc:
         log(f"error: {exc}")
         return 1
     finally:

@@ -100,7 +100,7 @@ def test_scanned_frames_are_saved_raw_immediately(session, tmp_path):
     sc = tmp_path / "scanimage"
     sc.write_text(f"#!{sys.executable}\n" + test_cli.FAKE_OPTIONS + textwrap.dedent(f"""\
         if seen["--frame"] == "2":
-            sys.stderr.write("scanimage: Error during device I/O\\\\n"); sys.exit(1)
+            sys.stderr.write("scanimage: frame 2 is not available\\\\n"); sys.exit(1)
         sys.stdout.buffer.write(open({str(neg)!r}, "rb").read())
         """))
     sc.chmod(sc.stat().st_mode | stat.S_IEXEC)

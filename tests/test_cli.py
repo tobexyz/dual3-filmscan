@@ -110,7 +110,7 @@ def fake_scanimage(tmp_path):
     script = tmp_path / "scanimage"
     script.write_text(f"#!{sys.executable}\n" + FAKE_OPTIONS + textwrap.dedent(f"""\
         if seen["--frame"] == "2":
-            sys.stderr.write("scanimage: Error during device I/O\\n"); sys.exit(1)
+            sys.stderr.write("scanimage: frame 2 is not available\\n"); sys.exit(1)
         sys.stdout.buffer.write(open({str(neg)!r}, "rb").read())
         """))
     script.chmod(script.stat().st_mode | stat.S_IEXEC)
@@ -125,7 +125,7 @@ def test_scan_mode_with_fake_scanner(fake_scanimage, tmp_path, capsys):
     assert sorted(p.name for p in out.glob("*.jpg")) == ["strip_01.jpg", "strip_03.jpg"]
     assert sorted(p.name for p in (out / "raw").glob("*.pnm")) == ["strip_01.pnm", "strip_03.pnm"]
     err = capsys.readouterr().err
-    assert "frame 2: FAILED" in err and "Error during device I/O" in err
+    assert "frame 2: FAILED" in err and "frame 2 is not available" in err
     assert "unrecognized option" not in err
 
 
@@ -135,7 +135,7 @@ def test_scan_error_is_short_and_debug_env_is_dropped(fake_scanimage, tmp_path, 
     cli.main(["scan", str(tmp_path / "o"), "--frames", "2", "--retries", "0",
               "--scanimage", str(fake_scanimage)])
     err = capsys.readouterr().err
-    assert err.count("debug line") <= 8 and "Error during device I/O" in err   # only the tail is shown
+    assert err.count("debug line") <= 8 and "frame 2 is not available" in err   # only the tail is shown
     assert "scanimage exited with code 1" in err
     assert "debug line 299" in (tmp_path / "cache" / "filmscan" / "last-scan.log").read_text()
     assert (tmp_path / "cache" / "filmscan" / "last-scan.log").is_file()
@@ -366,7 +366,7 @@ def test_busy_scanner_is_retried_with_growing_waits(tmp_path, monkeypatch, capsy
         n = int(open({str(cnt)!r}).read()) if os.path.exists({str(cnt)!r}) else 0
         open({str(cnt)!r}, "w").write(str(n + 1))
         if n < 2:
-            sys.stderr.write("scanimage: open of device avision:libusb:001:045 failed: Error during device I/O\\\\n")
+            sys.stderr.write("scanimage: Device busy\\\\n")
             sys.exit(1)
         sys.stdout.buffer.write(open({str(neg)!r}, "rb").read())
     """)
@@ -384,7 +384,7 @@ def test_retries_give_up_and_timeouts_are_not_retried(tmp_path, monkeypatch, cap
         import os
         if sys.argv[1:] == ["-L"]:
             sys.stdout.write(os.environ["FAKE_L"]); sys.exit(0)
-        sys.stderr.write("scanimage: open of device x failed: Error during device I/O\\\\n"); sys.exit(1)
+        sys.stderr.write("scanimage: Device busy\\\\n"); sys.exit(1)
     """)
     rc = cli.main(["scan", str(tmp_path / "o"), "--frames", "1", "--retries", "2",
                    "--scanimage", str(sc)])
@@ -454,7 +454,7 @@ def test_busy_retry_does_not_ask_scanimage_L_again(tmp_path, monkeypatch, capsys
         n = int(open({str(cnt)!r}).read()) if os.path.exists({str(cnt)!r}) else 0
         open({str(cnt)!r}, "w").write(str(n + 1))
         if n < 2:
-            sys.stderr.write("scanimage: open of device x failed: Error during device I/O\\n"); sys.exit(1)
+            sys.stderr.write("scanimage: Device busy\\n"); sys.exit(1)
         sys.stdout.buffer.write(open({str(neg)!r}, "rb").read())
     """)
     assert cli.main(["scan", str(tmp_path / "o"), "--frames", "1", "--scanimage", str(sc)]) == 0
@@ -481,3 +481,49 @@ def test_scan_runs_with_backend_debug_and_files_not_pipes(tmp_path, monkeypatch)
     lines.clear()
     scan_frame(ScanSettings(scanimage=str(sc)), 1, tmp_path / "o.pnm", lines.append)
     assert "dbg=none" in lines
+
+
+def test_io_error_stops_the_strip_without_retry(tmp_path, monkeypatch, capsys):
+    from filmscan.scan import NOT_RESPONDING_HELP
+    waits = []
+    monkeypatch.setattr(cli, "sleep_cancellable", lambda s, c=lambda: False: waits.append(s))
+    monkeypatch.setenv("FAKE_L", LIST)
+    neg = tmp_path / "frame.pnm"
+    write_pnm(neg, (scene_to_negative(make_scene()) * 255).astype(np.uint8))
+    cnt = tmp_path / "n"
+    sc = _script(tmp_path, "scanimage", f"""
+        import os
+        if sys.argv[1:] == ["-L"]:
+            sys.stdout.write(os.environ["FAKE_L"]); sys.exit(0)
+        n = int(open({str(cnt)!r}).read()) if os.path.exists({str(cnt)!r}) else 0
+        open({str(cnt)!r}, "w").write(str(n + 1))
+        if n >= 1:      # frame 2 and later: the unit stops answering
+            sys.stderr.write("scanimage: open of device x failed: Error during device I/O\\\\n"); sys.exit(1)
+        sys.stdout.buffer.write(open({str(neg)!r}, "rb").read())
+    """)
+    rc = cli.main(["scan", str(tmp_path / "o"), "--frames", "4", "--scanimage", str(sc)])
+    err = capsys.readouterr().err
+    assert rc == 0                                   # frame 1 is kept and developed
+    assert [p.name for p in (tmp_path / "o").glob("*.jpg")] == ["strip_01.jpg"]
+    assert cnt.read_text() == "2"                    # no retry, frames 3 and 4 not even tried
+    assert waits == [10.0]                           # only the normal pause before frame 2
+    assert NOT_RESPONDING_HELP in err and "scanner busy" not in err
+
+
+def test_io_error_on_the_first_frame_is_an_error_with_instructions(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_L", LIST)
+    sc = _script(tmp_path, "scanimage", """
+        import os
+        if sys.argv[1:] == ["-L"]:
+            sys.stdout.write(os.environ["FAKE_L"]); sys.exit(0)
+        sys.stderr.write("scanimage: open of device x failed: Error during device I/O\\\\n"); sys.exit(1)
+    """)
+    rc = cli.main(["scan", str(tmp_path / "o"), "--frames", "2", "--scanimage", str(sc)])
+    err = capsys.readouterr().err
+    assert rc == 1 and "Scanner not responding: switch it off, wait 45 s" in err
+    assert "retry" not in err
+    from filmscan.session import Session
+    ses = Session()
+    with pytest.raises(Exception, match="Scanner not responding"):
+        ses.acquire(["--frames", "2", "--scanimage", str(sc)])
+    ses.close()

@@ -21,6 +21,17 @@ class ScanError(RuntimeError):
     pass
 
 
+class ScannerNotResponding(ScanError):
+    """The unit stopped answering (I/O error): retrying only prolongs the hang."""
+
+
+IO_ERROR = re.compile(r"Error during device I/O", re.I)
+NOT_RESPONDING_HELP = (
+    "Scanner not responding: switch it off, wait 45 s, switch it on, wait 45 s, "
+    "upload the firmware if asked, calibrate with an EMPTY holder, then insert the "
+    "holder and scan again.")
+
+
 @dataclass(frozen=True)
 class ScanSettings:
     device: str | None = None
