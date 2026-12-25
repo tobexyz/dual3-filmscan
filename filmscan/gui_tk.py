@@ -97,7 +97,8 @@ class App(ttk.Frame):
         ttk.Checkbutton(f, text="Overwrite", variable=self.overwrite).grid(
             row=r, column=6, sticky="w")
         r += 1
-        ttk.Checkbutton(f, text="16 bit (experimental)", variable=self.sixteen).grid(
+        ttk.Checkbutton(f, text="16 bit (experimental)", variable=self.sixteen,
+                        command=lambda: self.tiff16.set(self.tiff16.get() or self.sixteen.get())).grid(
             row=r, column=0, sticky="w")
         ttk.Label(f, text="Focus").grid(row=r, column=1, sticky="e")
         ttk.Entry(f, textvariable=self.focus, width=7).grid(row=r, column=2, sticky="w")

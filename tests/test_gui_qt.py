@@ -173,3 +173,14 @@ def test_qt_guide(qapp, monkeypatch):
     w._show_guide()
     assert "Take the film holder OUT" in shown[0] and "Save JPEGs" in shown[0]
     w.close()
+
+
+def test_qt_16bit_checkbox_ticks_tiff(qapp):
+    from filmscan.gui_qt import MainWindow
+    w = MainWindow()
+    assert not w.sixteen.isChecked() and w.sixteen.isEnabled()
+    w.sixteen.setChecked(True)
+    assert w.tiff16.isChecked()
+    w.sixteen.setChecked(False)
+    assert w.tiff16.isChecked()           # an explicit TIFF choice stays
+    w.close()

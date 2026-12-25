@@ -386,3 +386,34 @@ def test_retries_give_up_and_timeouts_are_not_retried(tmp_path, monkeypatch, cap
     err = capsys.readouterr().err
     assert rc == 1 and err.count("scanner busy") == 2 and "FAILED, skipped" in err
     assert cli.RETRYABLE.search("scanimage timed out after 1 s (killed)") is None
+
+
+def test_16bit_scan_end_to_end(neg_frames, tmp_path, monkeypatch):
+    """--depth 16: scanimage gets --mode '16bit Color', its 16 bit PNM is read,
+    the result is saved as 8 bit JPEG and 16 bit TIFF."""
+    monkeypatch.setattr(cli, "sleep_cancellable", lambda *a, **k: None)
+    log = tmp_path / "argv.log"
+    sc = _script(tmp_path, "scanimage", f"""
+        a = sys.argv[1:]
+        open({str(log)!r}, "a").write(" ".join(a) + "\\\\n")
+        mode = a[a.index("--mode") + 1]
+        src = {str(neg_frames[0])!r} if mode == "16bit Color" else None
+        if src is None:
+            sys.stderr.write("8 bit requested\\\\n"); sys.exit(1)
+        sys.stdout.buffer.write(open(src, "rb").read())
+    """)
+    out = tmp_path / "o"
+    rc = cli.main(["scan", str(out), "--frames", "1", "--depth", "16", "--tiff16",
+                   "--scanimage", str(sc), "--device", "d"])
+    assert rc == 0
+    assert '--mode 16bit Color' in log.read_text()
+    tags, a = _read_tiff16(out / "strip_01.tif")
+    assert a.dtype == np.dtype("<u2") and a.max() > 255
+    assert Image.open(out / "strip_01.jpg").mode == "RGB"
+
+
+def test_gui_16bit_checkbox_gives_16bit_tiff_args():
+    from filmscan.guicommon import scan_args
+    a = scan_args("Colour negative", "1", 95, "s", tiff16=True, sixteen_bit=True)
+    parsed = cli.build_parser().parse_args(["scan", "x", *a])
+    assert parsed.depth == "16" and parsed.tiff16

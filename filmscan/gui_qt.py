@@ -109,6 +109,9 @@ class MainWindow(QMainWindow):
         self.autofocus = QCheckBox("Autofocus")
         self.autofocus.setChecked(True)
         self.sixteen = QCheckBox("16 bit scan (experimental)")
+        self.sixteen.setToolTip("Scan with --mode '16bit Color' (16 bit per channel). "
+                                "Also ticks the 16 bit TIFF output.")
+        self.sixteen.toggled.connect(lambda on: self.tiff16.setChecked(on or self.tiff16.isChecked()))
         self.focus = QLineEdit()
         self.focus.setPlaceholderText("manual focus value, empty = default")
         self.resolution = QLineEdit("2820")
