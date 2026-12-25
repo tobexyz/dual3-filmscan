@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 from typing import Callable
 
-from .cli import build_parser, develop_options, run_scan
+from .cli import build_parser, develop_options, run_scan, write_quick
 from .numbering import assign_numbers
 from .pipeline import DevelopOptions, develop_strip
 
@@ -80,6 +80,12 @@ class Session:
 
         def frame_done(n: int, path: Path) -> None:
             self.inputs.append((n, path))
+            if self.raw_outdir is not None and self.numbers is not None:
+                try:    # progressive result: JPEG right away (Save re-develops the strip)
+                    write_quick(self._options(None, tiff16=False), n, path,
+                                self.raw_outdir, args.name, self.numbers, log)
+                except Exception as exc:
+                    log(f"frame {n}: JPEG failed: {exc}")
             try:
                 self.previews[n] = self.preview_frame(n, path)
             except Exception as exc:   # a preview problem must not stop the scan

@@ -109,7 +109,7 @@ def test_scanned_frames_are_saved_raw_immediately(session, tmp_path):
              "--keep-raw"]
     session.acquire(extra, outdir=out)
     assert sorted(p.name for p in (out / "raw").glob("*.pnm")) == ["roll_01.pnm", "roll_03.pnm"]
-    assert not list(out.glob("*.jpg"))                 # developing is a separate, later step
+    assert sorted(q.name for q in out.glob("*.jpg")) == ["roll_01.jpg", "roll_03.jpg"]   # JPEG right after each frame
     session.preview()
     assert sorted(session.previews) == [1, 3]
     files = session.save(out, "roll")

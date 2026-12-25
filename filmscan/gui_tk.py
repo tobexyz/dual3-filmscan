@@ -58,7 +58,7 @@ class App(ttk.Frame):
         self.focus = tk.StringVar(value="")
         self.resolution = tk.StringVar(value="2820")
         self.calib = tk.BooleanVar(value=True)
-        self.flip = tk.BooleanVar(value=False)
+        self.flip = tk.BooleanVar(value=True)
         self.scanner = tk.StringVar(value="not checked yet")
         self.status = tk.StringVar(value="Ready.")
 
@@ -106,7 +106,7 @@ class App(ttk.Frame):
         ttk.Label(f, text="Resolution (dpi)").grid(row=r, column=3, sticky="e")
         ttk.Entry(f, textvariable=self.resolution, width=7).grid(row=r, column=4, sticky="w")
         r += 1
-        ttk.Checkbutton(f, text="Flip all frames (mirrored text)", variable=self.flip).grid(
+        ttk.Checkbutton(f, text="Mirror all frames horizontally (default for this scanner)", variable=self.flip).grid(
             row=r, column=3, columnspan=3, sticky="w")
         ttk.Checkbutton(f, text="Calibrate at start and before the first scan",
                         variable=self.calib).grid(row=r, column=0, columnspan=3, sticky="w")

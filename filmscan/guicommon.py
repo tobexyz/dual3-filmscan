@@ -9,7 +9,7 @@ FILMS = {"Colour negative": "color-neg", "B&W negative": "bw-neg", "Slide": "sli
 def scan_args(film_label: str, frames: str, quality: int, name: str,
               start: str = "", overwrite: bool = False, keep_raw: bool = False,
               tiff16: bool = False, autofocus: bool = False,
-              pnm_files: list[str] | None = None, flip: bool = False,
+              pnm_files: list[str] | None = None, flip: bool = True,
               sixteen_bit: bool = False, focus: str = "",
               resolution: str = "") -> list[str]:
     """GUI choices as `filmscan scan` options, so the CLI parser is the one
@@ -31,8 +31,7 @@ def scan_args(film_label: str, frames: str, quality: int, name: str,
     if resolution.strip():
         a += ["--resolution", resolution.strip()]
     a += ["--depth", "16" if sixteen_bit else "8"]
-    if flip:
-        a.append("--flip")
+    a.append("--flip" if flip else "--no-flip")
     if pnm_files:
         a += ["--from-pnm", *pnm_files]
     return a
@@ -62,8 +61,8 @@ Quick guide — Minolta Dimage Scan Dual III
    "Focus" value), 8 bit ("16 bit" is experimental). This takes one to two minutes per frame. Cancel stops after the current frame.
 7. Check the thumbnails. Turn frames that are the wrong way round with the
    rotate buttons. If text or signs in the picture are MIRRORED, the film lay
-   the wrong way round (emulsion side): use the flip button (mirror
-   left-right) on that frame, or "Flip all frames" in the settings.
+   the wrong way round: use the flip button (mirror left-right) on that frame.
+   All frames are mirrored by default; untick "Mirror all frames" to turn that off.
 8. Press "Save JPEGs". Existing files are never overwritten silently.
 
 If a scan hangs: the log shows the exact scanimage command; it is stopped

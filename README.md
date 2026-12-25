@@ -193,3 +193,9 @@ QT_QPA_PLATFORM=offscreen python -m pytest  # Qt tests (need the qt extra)
 
 GPL-3.0-or-later, see `LICENSE`. This repository must never contain the
 scanner firmware (`DS_Dual3.BIN`), USB captures or personal scans.
+
+## Orientation and progressive results
+
+All frames are mirrored left-right by default (the holder lies emulsion side down on this scanner); use `--no-flip`, or untick "Mirror all frames" in the GUIs, to turn that off. `--flip-frame N` toggles one frame, the GUI has a per-frame flip button.
+
+Every frame is developed to a JPEG right after it was scanned (levels from that frame alone), so results appear while the strip is still scanning. When the strip is finished, the JPEGs are re-developed with strip-consistent film base and levels and overwrite the quick ones.

@@ -262,11 +262,11 @@ def _jpeg(path):
 
 def test_flip_mirrors_left_right(neg_frames, tmp_path):
     base = tmp_path / "a"
-    cli.main(["scan", str(base), "--from-pnm", *map(str, neg_frames)])
+    cli.main(["scan", str(base), "--no-flip", "--from-pnm", *map(str, neg_frames)])
     allf = tmp_path / "b"
     cli.main(["scan", str(allf), "--flip", "--from-pnm", *map(str, neg_frames)])
     one = tmp_path / "c"
-    cli.main(["scan", str(one), "--flip-frame", "2", "--from-pnm", *map(str, neg_frames)])
+    cli.main(["scan", str(one), "--no-flip", "--flip-frame", "2", "--from-pnm", *map(str, neg_frames)])
     for i in (1, 2, 3):
         n = f"strip_{i:02d}.jpg"
         a = _jpeg(base / n)
@@ -278,6 +278,13 @@ def test_flip_mirrors_left_right(neg_frames, tmp_path):
     both = tmp_path / "d"
     cli.main(["scan", str(both), "--flip", "--flip-frame", "1", "--from-pnm", *map(str, neg_frames)])
     assert np.abs(_jpeg(both / "strip_01.jpg") - _jpeg(base / "strip_01.jpg")).mean() < 2
+
+
+def test_flip_is_the_default(neg_frames, tmp_path):
+    a, b = tmp_path / "a", tmp_path / "b"
+    cli.main(["scan", str(a), "--from-pnm", *map(str, neg_frames)])
+    cli.main(["scan", str(b), "--flip", "--from-pnm", *map(str, neg_frames)])
+    assert np.abs(_jpeg(a / "strip_01.jpg") - _jpeg(b / "strip_01.jpg")).mean() < 2
 
 
 def _script(tmp_path, name, body):

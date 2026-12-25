@@ -116,9 +116,10 @@ class MainWindow(QMainWindow):
         self.focus.setPlaceholderText("manual focus value, empty = default")
         self.resolution = QLineEdit("2820")
         self.overwrite = QCheckBox("Allow overwriting existing files")
-        self.flip_check = QCheckBox("Flip all frames horizontally (mirrored text)")
+        self.flip_check = QCheckBox("Mirror all frames horizontally (default for this scanner)")
         self.calib_check = QCheckBox("Calibrate at start and before the first scan")
         self.calib_check.setChecked(True)
+        self.flip_check.setChecked(True)
 
         self.scanner_label = QLabel("not checked yet")
         self.scanner_label.setWordWrap(True)

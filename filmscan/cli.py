@@ -137,10 +137,10 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--rotate-frame", action="append", type=parse_rotate_frame,
                    default=[], metavar="N:DEG",
                    help="extra rotation of frame N, e.g. 3:180 (repeatable)")
-    d.add_argument("--flip", action="store_true",
-                   help="mirror all frames left-right (after rotating): use it "
-                        "when text in the picture is mirrored, i.e. the film "
-                        "lay the wrong way round")
+    d.add_argument("--flip", action=argparse.BooleanOptionalAction, default=True,
+                   help="mirror all frames left-right (after rotating); on by "
+                        "default because the holder lies emulsion side down on "
+                        "this scanner, --no-flip turns it off")
     d.add_argument("--flip-frame", action="append", type=int, default=[], metavar="N",
                    help="toggle the mirroring of frame N (repeatable)")
     d.add_argument("--base", type=parse_base, metavar="R,G,B",
@@ -290,6 +290,14 @@ def start_sequence(args: argparse.Namespace, log, ask=None) -> None:
         sleep_cancellable(args.settle)
 
 
+def write_quick(opt: DevelopOptions, n: int, path: Path, outdir: Path, prefix: str,
+                numbers: dict[int, int], log) -> None:
+    """Develop one frame right after it was scanned (levels from that frame alone).
+    The final strip-consistent develop overwrites the file at the end."""
+    q = dataclasses.replace(opt, levels_scope="frame", tiff16=False)
+    develop_strip([(n, path)], outdir, prefix, q, log, {n: numbers[n]})
+
+
 def develop_options(args: argparse.Namespace) -> DevelopOptions:
     """DevelopOptions from parsed `scan` arguments (shared with the GUI)."""
     return DevelopOptions(
@@ -345,7 +353,12 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 tmp = tempfile.mkdtemp(prefix="filmscan-")
                 rawdir = Path(tmp)
-            inputs = run_scan(args, rawdir, log, numbers=numbers)
+            def quick(n: int, path: Path) -> None:
+                try:    # progressive result: JPEG right after each frame
+                    write_quick(opt, n, path, args.outdir, args.name, numbers, log)
+                except Exception as exc:
+                    log(f"frame {n}: JPEG failed: {exc}")
+            inputs = run_scan(args, rawdir, log, numbers=numbers, on_frame=quick)
             if args.dry_run:
                 return 0
             if not inputs:
