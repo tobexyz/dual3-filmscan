@@ -99,6 +99,13 @@ identical to `filmscan scan` with the same options. Cancel stops after the
 current frame. Changing film type or quality after scanning re-develops the
 raw scans on the next rotate/save, without scanning again.
 
+### Using a separately installed SANE
+
+`$FILMSCAN_SCANIMAGE` and `$FILMSCAN_DEVICE` set the defaults of `--scanimage`
+and `--device` (also for the GUI, which starts the same code). The environment
+is passed on to `scanimage`, so `SANE_CONFIG_DIR` and `LD_LIBRARY_PATH` work as
+usual.
+
 ## Scanner maintenance: firmware and calibration data
 
 The Dual III keeps no firmware when it is switched off. After power-on it

@@ -142,3 +142,12 @@ def test_tiff16_grey(neg_frames, tmp_path):
 
 def test_default_jpeg_quality_is_95():
     assert cli.build_parser().parse_args(["scan", "x"]).quality == 95
+
+
+def test_scanimage_and_device_from_environment(monkeypatch):
+    monkeypatch.setenv("FILMSCAN_SCANIMAGE", "/opt/sane/bin/scanimage")
+    monkeypatch.setenv("FILMSCAN_DEVICE", "avision:libusb:001:030")
+    a = cli.build_parser().parse_args(["scan", "out"])
+    assert a.scanimage == "/opt/sane/bin/scanimage" and a.device == "avision:libusb:001:030"
+    a = cli.build_parser().parse_args(["scan", "out", "--device", "x"])
+    assert a.device == "x"

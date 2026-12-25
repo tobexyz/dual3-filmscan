@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import sys
 import tempfile
@@ -72,13 +73,15 @@ def build_parser() -> argparse.ArgumentParser:
     g = s.add_argument_group("scanning (needs the scanner)")
     g.add_argument("--frames", default="6", type=parse_frames,
                    help="N, or a list like 1-4 or 2,3,6 (default 6)")
-    g.add_argument("--device", help="SANE device name (default: scanimage's default)")
+    g.add_argument("--device", default=os.environ.get("FILMSCAN_DEVICE"),
+                   help="SANE device name (default: $FILMSCAN_DEVICE, else scanimage's default)")
     g.add_argument("--resolution", type=int, default=2820)
     g.add_argument("--depth", choices=["auto", "16", "8"], default="auto",
                    help="auto: 16 bit, 8 bit if the backend refuses 16 (default)")
     g.add_argument("--no-autofocus", action="store_true")
     g.add_argument("--timeout", type=float, default=900.0, help="seconds per frame")
-    g.add_argument("--scanimage", default="scanimage", help="path of scanimage")
+    g.add_argument("--scanimage", default=os.environ.get("FILMSCAN_SCANIMAGE", "scanimage"),
+                   help="path of scanimage (default: $FILMSCAN_SCANIMAGE, else scanimage)")
     g.add_argument("--keep-raw", action="store_true",
                    help="keep the raw PNM scans in OUTDIR/raw")
     g.add_argument("--dry-run", action="store_true",
