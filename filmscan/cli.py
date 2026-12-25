@@ -133,8 +133,6 @@ def build_parser() -> argparse.ArgumentParser:
                    help="color-neg: colour negative (default); bw-neg: black "
                         "and white negative (grey JPEG); slide: positive "
                         "transparency (no inversion, no film base)")
-    d.add_argument("--dust", choices=["off"], default="off",
-                   help="dust removal (not implemented yet, only 'off')")
     d.add_argument("--rotate", type=int, default=0, choices=[0, 90, 180, 270],
                    help="extra clockwise rotation of all frames, after the fixed 90")
     d.add_argument("--rotate-frame", action="append", type=parse_rotate_frame,
@@ -157,6 +155,10 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--headroom", type=float, default=0.10, metavar="F",
                    help="extra range above the white level so highlights are not "
                         "blown out (default 0.10; 0 = old behaviour)")
+    d.add_argument("--dust", type=float, default=0.0, metavar="S",
+                   help="remove dust, hairs and small scratches: strength 0..1 "
+                        "(default 0 = off; try 0.5). Replaces small specks by the local "
+                        "median; very fine picture detail can suffer at high values")
     d.add_argument("--exposure", type=float, default=0.0, metavar="EV",
                    help="brightness correction in stops, e.g. -0.5 (default 0)")
     d.add_argument("--black-percentile", type=float, default=0.5)
@@ -333,7 +335,7 @@ def develop_options(args: argparse.Namespace) -> DevelopOptions:
         flip=args.flip, frame_flip={n: not args.flip for n in args.flip_frame},
         base=args.base, base_pct=args.base_percentile, levels_scope=args.levels,
         low_pct=args.black_percentile, high_pct=args.white_percentile,
-        target_mid=args.target_mid, headroom=args.headroom, exposure=args.exposure, auto_tone=(False if args.no_auto_tone else True if args.auto_tone else None),
+        target_mid=args.target_mid, headroom=args.headroom, exposure=args.exposure, dust=args.dust, auto_tone=(False if args.no_auto_tone else True if args.auto_tone else None),
         film=args.film,
         quality=args.quality, tiff16=args.tiff16, dpi=args.resolution)
 

@@ -178,8 +178,7 @@ GUIs were only exercised with raw PNM files, headless: Qt with
 * Slides and black and white film: processing follows the usual maths but was
   only tested with synthetic images.
 
-Not implemented yet: dust and scratch removal (`--dust` accepts only `off`),
-sharpening, automatic orientation. See `docs/pipeline.md`.
+Not implemented yet: sharpening, automatic orientation. See `docs/pipeline.md`.
 
 ## Tests
 
@@ -205,3 +204,7 @@ With `--autofocus` the focus is searched only on the first scanned frame. The va
 ## Adjusting a frame (Qt GUI)
 
 Select a frame and use the sliders below the preview: exposure (EV), brightness, contrast, warmth, tint and highlight headroom. The preview is re-developed from the raw scan (a sub-sampled copy, so it is instant); double-click a slider to reset it. "Apply to all frames" copies the settings of the selected frame. "Save JPEGs" develops the full-size images from the raw scans with the corrections; the raw files and the 16 bit TIFF are never modified by the sliders' preview.
+
+## Dust and scratch removal
+
+`--dust S` (0..1, default 0 = off, try 0.5) replaces small bright or dark specks, hairs and thin scratches by the local median of the picture. Only pixels that differ strongly from their surroundings (plus a 2 px margin) are changed, but very fine picture detail such as stars or specular highlights can be affected at high values. The Qt GUI has a "Dust / scratch removal" slider per frame; its preview works on a reduced copy and is only indicative, the saved image is processed at full resolution.

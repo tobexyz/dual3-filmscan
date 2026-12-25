@@ -24,6 +24,7 @@ class Adjust:
     warmth: float = 0.0        # -1 (blue) .. 1 (orange)
     tint: float = 0.0          # -1 (magenta) .. 1 (green)
     headroom: float | None = None   # None: the global value
+    dust: float | None = None       # dust/scratch removal 0..1, None: the global value
 
     def neutral(self) -> bool:
         return self == Adjust()
@@ -41,6 +42,7 @@ class DevelopOptions:
     levels_scope: str = "frame"                  # "frame" (default) or "strip"
     headroom: float = 0.10                       # extra range above the white level (no clipping)
     exposure: float = 0.0                        # EV, applied last
+    dust: float = 0.0                            # dust/scratch removal strength 0..1 (0 = off)
     margin: float = 0.08                         # border ignored for the statistics
     frame_adjust: dict[int, Adjust] = field(default_factory=dict)
     low_pct: float = 0.5
@@ -92,6 +94,11 @@ def _frame_params(group, opt, n):
                                  auto_tone=opt.auto_tone)
 
 
+def _dust(opt: "DevelopOptions", n: int) -> float:
+    a = opt.frame_adjust.get(n)
+    return a.dust if a and a.dust is not None else opt.dust
+
+
 def develop_preview(img: np.ndarray, n: int, opt: "DevelopOptions") -> np.ndarray:
     """Fast uint8 development of an already rotated (fixed 90) and sub-sampled
     raw frame, for live previews: per-frame statistics, rotation, flip, adjustments."""
@@ -102,7 +109,7 @@ def develop_preview(img: np.ndarray, n: int, opt: "DevelopOptions") -> np.ndarra
     if opt.frame_flip.get(n, opt.flip):
         img = np.ascontiguousarray(img[:, ::-1])
     x = apply_adjust(imaging.develop_float(img, params), opt.exposure, opt.frame_adjust.get(n))
-    return imaging.to_uint8(x)
+    return imaging.to_uint8(imaging.remove_dust(x, _dust(opt, n), size=5))
 
 
 def _srgb_icc() -> bytes | None:
@@ -216,6 +223,7 @@ def develop_strip(inputs: list[tuple[int, Path]], outdir: Path, prefix: str,
         num = (numbers or {}).get(n, n)
         x = imaging.develop_float(img, params)
         x = apply_adjust(x, opt.exposure, opt.frame_adjust.get(n))
+        x = imaging.remove_dust(x, _dust(opt, n))
         rgb = imaging.to_uint8(x)
         grey = opt.film == "bw-neg"
         if opt.tiff16:

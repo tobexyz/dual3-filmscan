@@ -178,6 +178,52 @@ def develop_float(img: np.ndarray, p: DevelopParams) -> np.ndarray:
     return x
 
 
+def remove_dust(x: np.ndarray, strength: float, size: int = 9) -> np.ndarray:
+    """Replace small bright or dark specks (dust, hairs, scratches) by the local
+    median. `x` is a float 0..1 image; `strength` 0..1 sets how faint a speck
+    may be (0 = off, 1 = very sensitive); `size` is the median window in pixels
+    (specks narrower than about half of it vanish; use 5 for sub-sampled previews).
+    Simple and conservative: only pixels that differ strongly from the median are
+    touched (plus a 2 px margin), so grain and detail stay."""
+    if strength <= 0:
+        return x
+    from PIL import Image, ImageFilter
+    u8 = to_uint8(x)
+    luma8 = np.asarray(Image.fromarray(u8).convert("L"))
+    thr = 60.0 - 45.0 * min(max(strength, 0.0), 1.0)          # 60 .. 15 of 255
+    # cheap pre-selection: where does the picture differ from its blurred self?
+    blur = np.asarray(Image.fromarray(luma8).filter(ImageFilter.BoxBlur(size)))
+    cand = np.abs(luma8.astype(np.int16) - blur.astype(np.int16)) > thr * 0.6
+    if not cand.any():
+        return x
+    out = x.copy()
+    tile, pad = 96, size + 3
+    h, w = luma8.shape
+    for ty in range(0, h, tile):
+        for tx in range(0, w, tile):
+            if not cand[ty:ty + tile, tx:tx + tile].any():
+                continue
+            y0, y1 = max(ty - pad, 0), min(ty + tile + pad, h)
+            x0, x1 = max(tx - pad, 0), min(tx + tile + pad, w)
+            lum = luma8[y0:y1, x0:x1]
+            med_l = np.asarray(Image.fromarray(lum).filter(ImageFilter.MedianFilter(size)))
+            mask = np.abs(lum.astype(np.int16) - med_l.astype(np.int16)) > thr
+            if not mask.any():
+                continue
+            mask = np.asarray(Image.fromarray((mask * 255).astype(np.uint8))
+                              .filter(ImageFilter.MaxFilter(5))) > 0
+            crop = u8[y0:y1, x0:x1]
+            med = np.stack([np.asarray(Image.fromarray(np.ascontiguousarray(crop[..., c]))
+                                       .filter(ImageFilter.MedianFilter(size)))
+                            for c in range(3)], axis=-1).astype(np.float32) / 255.0
+            cy, cx = ty - y0, tx - x0
+            core = (slice(cy, cy + min(tile, h - ty)), slice(cx, cx + min(tile, w - tx)))
+            m = mask[core]
+            dst = out[ty:ty + tile, tx:tx + tile]
+            dst[m] = med[core][m]
+    return out
+
+
 def srgb_encode(x: np.ndarray) -> np.ndarray:
     return np.where(x <= 0.0031308, 12.92 * x,
                     1.055 * np.power(x, 1 / 2.4) - 0.055).astype(np.float32)

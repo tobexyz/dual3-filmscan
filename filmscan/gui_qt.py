@@ -213,7 +213,8 @@ class MainWindow(QMainWindow):
                  ("contrast", "Contrast", -100, 100, 0, 100),
                  ("warmth", "Warmth (blue ↔ orange)", -100, 100, 0, 100),
                  ("tint", "Tint (magenta ↔ green)", -100, 100, 0, 100),
-                 ("headroom", "Highlight headroom", 0, 50, 10, 100)]
+                 ("headroom", "Highlight headroom", 0, 50, 10, 100),
+                 ("dust", "Dust / scratch removal", 0, 100, 0, 100)]
         self.adj_scale = {k: sc for k, _, _, _, _, sc in specs}
         self.adj_default = {k: d for k, _, _, _, d, _ in specs}
         self.adj_values: dict[str, QLabel] = {}
@@ -452,16 +453,19 @@ class MainWindow(QMainWindow):
 
     def _adjust_from_sliders(self) -> Adjust:
         v = {k: s.value() / self.adj_scale[k] for k, s in self.adj_sliders.items()}
-        head = v.pop("headroom")
-        return Adjust(headroom=None if self.adj_sliders["headroom"].value()
-                      == self.adj_default["headroom"] else head, **v)
+        head, dust = v.pop("headroom"), v.pop("dust")
+        sl = self.adj_sliders
+        return Adjust(headroom=None if sl["headroom"].value() == self.adj_default["headroom"]
+                      else head,
+                      dust=None if sl["dust"].value() == self.adj_default["dust"] else dust, **v)
 
     def _load_adjust(self, n: int | None) -> None:
         a = self.session.get_adjust(n) if n is not None else Adjust()
         vals = {"exposure": a.exposure, "brightness": a.brightness, "contrast": a.contrast,
                 "warmth": a.warmth, "tint": a.tint,
                 "headroom": a.headroom if a.headroom is not None
-                else self.adj_default["headroom"] / self.adj_scale["headroom"]}
+                else self.adj_default["headroom"] / self.adj_scale["headroom"],
+                "dust": a.dust if a.dust is not None else 0.0}
         for k, s in self.adj_sliders.items():
             s.blockSignals(True)
             s.setValue(round(vals[k] * self.adj_scale[k]))

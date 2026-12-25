@@ -805,3 +805,28 @@ def test_headroom_and_exposure_darken_the_picture(neg_frames, tmp_path):
     cli.main(["scan", str(b), "--headroom", "0.3", "--exposure", "-0.5", "--from-pnm",
               *map(str, neg_frames)])
     assert _jpeg(b / "strip_01.jpg").mean() < _jpeg(a / "strip_01.jpg").mean() - 5
+
+
+def test_remove_dust_only_touches_specks():
+    from filmscan.imaging import remove_dust
+    rng = np.random.default_rng(1)
+    x = (0.4 + rng.normal(0, 0.01, (200, 300, 3))).astype(np.float32)
+    x[50:54, 60:64] = 1.0            # dust speck
+    x[100:180, 200:201] = 0.95       # hair / scratch
+    y = remove_dust(x, 0.5)
+    assert abs(y[52, 62] - 0.4).max() < 0.05 and abs(y[140, 200] - 0.4).max() < 0.05
+    assert (y != x).mean() < 0.01 and np.array_equal(remove_dust(x, 0.0), x)
+
+
+def test_dust_option_cleans_the_jpeg(neg_frames, tmp_path):
+    from PIL import Image
+    from filmscan.pnm import read_pnm, write_pnm
+    raw = read_pnm(neg_frames[0]).copy()
+    raw[40:44, 30:34] = 0                 # a dark raw speck = bright dust on the positive
+    p = tmp_path / "dusty.pnm"
+    write_pnm(p, raw)
+    a, b = tmp_path / "a", tmp_path / "b"
+    cli.main(["scan", str(a), "--from-pnm", str(p)])
+    cli.main(["scan", str(b), "--dust", "0.7", "--from-pnm", str(p)])
+    ja, jb = _jpeg(a / "strip_01.jpg"), _jpeg(b / "strip_01.jpg")
+    assert not np.array_equal(ja, jb)
