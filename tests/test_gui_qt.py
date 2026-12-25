@@ -278,3 +278,34 @@ def test_refresh_button_click_does_not_pass_its_bool_as_callback(qapp, monkeypat
     pump(qapp, lambda: not w.busy)
     assert "avision:libusb:001:001" in w.scanner_label.text()
     w.close()
+
+
+def test_qt_adjust_sliders_change_preview_and_saved_file(qapp, neg_frames, tmp_path, monkeypatch):
+    import numpy as np
+    from PIL import Image
+    from filmscan.gui_qt import MainWindow
+    errors = []
+    monkeypatch.setattr(QMessageBox, "critical", lambda *a: errors.append(a[-1]))
+    w = MainWindow()
+    w.pnm_files = list(map(str, neg_frames))
+    w.frames.setText("3")
+    w.prefix.setText("roll")
+    w.outdir.setText(str(tmp_path / "o"))
+    w._acquire()
+    pump(qapp, lambda: errors or (w.thumbs.count() == 3 and not w.busy))
+    assert not errors, errors
+    w.thumbs.setCurrentRow(1)
+    assert w.adj_sliders["exposure"].isEnabled()
+    before = w.session.adjusted_preview(2).mean()
+    w.adj_sliders["exposure"].setValue(-100)          # -1 EV on frame 2
+    pump(qapp, lambda: not w._adj_timer.isActive())
+    assert w.session.get_adjust(2).exposure == -1.0 and w.session.get_adjust(1).exposure == 0
+    assert w.session.adjusted_preview(2).mean() < before - 5
+    w.thumbs.setCurrentRow(0)                          # sliders follow the selection
+    assert w.adj_sliders["exposure"].value() == 0
+    w._save()
+    pump(qapp, lambda: not w.busy and (tmp_path / "o" / "roll_02.jpg").exists())
+    dark = np.asarray(Image.open(tmp_path / "o" / "roll_02.jpg")).mean()
+    plain = np.asarray(Image.open(tmp_path / "o" / "roll_01.jpg")).mean()
+    assert dark < plain      # frame 2 saved with its correction (frame 1 untouched)
+    w.close()

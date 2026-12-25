@@ -201,3 +201,7 @@ All frames are mirrored left-right by default (the holder lies emulsion side dow
 Every frame is developed completely (JPEG, optional 16 bit TIFF) right after it was scanned, with film base and levels taken from that frame alone; the outer 8 % of the frame (rebate, holder edge) is ignored for the statistics. There is no second pass at the end. `--levels strip` restores the old behaviour (one strip-wide base and levels, developed at the end). `--headroom` (default 0.10) keeps highlights below white, `--exposure EV` shifts the brightness.
 
 With `--autofocus` the focus is searched only on the first scanned frame. The value the backend reports (`dual3_autofocus: ... focus F`, needs the default scan debug output) is passed as `--focus F` to the remaining frames. `--autofocus-each-frame` (GUI: "Autofocus every frame") focuses every frame instead.
+
+## Adjusting a frame (Qt GUI)
+
+Select a frame and use the sliders below the preview: exposure (EV), brightness, contrast, warmth, tint and highlight headroom. The preview is re-developed from the raw scan (a sub-sampled copy, so it is instant); double-click a slider to reset it. "Apply to all frames" copies the settings of the selected frame. "Save JPEGs" develops the full-size images from the raw scans with the corrections; the raw files and the 16 bit TIFF are never modified by the sliders' preview.

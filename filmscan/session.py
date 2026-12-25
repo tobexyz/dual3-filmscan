@@ -13,7 +13,7 @@ from typing import Callable
 
 from .cli import build_parser, develop_options, run_scan, write_quick
 from .numbering import assign_numbers
-from .pipeline import DevelopOptions, develop_strip
+from .pipeline import Adjust, DevelopOptions, develop_preview, develop_strip, load_rotated
 
 Log = Callable[[str], None]
 PREVIEW_QUALITY = 80
@@ -33,6 +33,9 @@ class Session:
         self.rotation: dict[int, int] = {}      # frame -> extra degrees cw
         self.flipped: set[int] = set()          # frames whose mirroring is toggled
         self.args = None
+        self.adjust: dict[int, Adjust] = {}
+        self._small: dict = {}
+        self.problems: list[str] = []
         self.previews: dict[int, Path] = {}
         # set when the raw scans are written straight into the output folder
         self.raw_outdir: Path | None = None
@@ -59,6 +62,8 @@ class Session:
         self.numbers = None
         self.rotation = {}
         self.flipped = set()
+        self.adjust = {}
+        self._small = {}
         self.previews = {}
         if args.from_pnm:
             missing = [p for p in args.from_pnm if not p.is_file()]
@@ -115,6 +120,7 @@ class Session:
         cli_toggled = set(opt.frame_flip)
         opt.frame_flip = {n: opt.flip ^ (n in cli_toggled) ^ (n in self.flipped)
                           for n, _ in self.inputs}
+        opt.frame_adjust = {n: a for n, a in self.adjust.items() if not a.neutral()}
         if quality is not None:
             opt.quality = quality
         if tiff16 is not None:
@@ -138,6 +144,23 @@ class Session:
         opt.levels_scope = "frame"
         (f,) = develop_strip([(n, path)], pdir, "live", opt, lambda m: None, {n: n})
         return f
+
+    # -- manual adjustments ------------------------------------------------
+    def get_adjust(self, frame: int) -> Adjust:
+        return self.adjust.get(frame, Adjust())
+
+    def set_adjust(self, frame: int, adj: Adjust) -> None:
+        if frame not in dict(self.inputs):
+            raise ValueError("bad frame")
+        self.adjust[frame] = adj
+
+    def adjusted_preview(self, frame: int):
+        """uint8 RGB array of the frame with its current adjustments, developed
+        from a cached sub-sampled copy of the raw scan (fast enough for sliders)."""
+        if frame not in self._small:
+            path = dict(self.inputs)[frame]
+            self._small[frame] = load_rotated(path)[::6, ::6].copy()
+        return develop_preview(self._small[frame], frame, self._options(None, tiff16=False))
 
     def rotate(self, frame: int, degrees: int) -> None:
         if degrees % 90 or frame not in dict(self.inputs):

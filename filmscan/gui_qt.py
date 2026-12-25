@@ -12,9 +12,9 @@ from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtGui import QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QDialog, QDialogButtonBox, QComboBox, QFileDialog, QFormLayout, QGroupBox,
+    QApplication, QCheckBox, QDialog, QGridLayout, QSlider, QDialogButtonBox, QComboBox, QFileDialog, QFormLayout, QGroupBox,
     QHBoxLayout, QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem,
     QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
     QSizePolicy, QSpinBox, QSplitter, QVBoxLayout, QWidget)
@@ -24,6 +24,7 @@ from . import device
 from .guicommon import (CAL_INSERT_TEXT, CAL_REMOVE_TEXT, CAL_REMOVE_TITLE, FILMS,
                         GUIDE, GUIDE_TITLE, SETTLE_SECONDS, find_scanner,
                         make_keepalive, run_backend_calibration, scan_args)
+from .pipeline import Adjust
 from .session import Session
 
 THUMB = 150
@@ -204,9 +205,55 @@ class MainWindow(QMainWindow):
         self.thumbs.setFixedHeight(THUMB + 50)
         self.thumbs.currentRowChanged.connect(self._select)
 
+        # manual corrections of the selected frame (live preview from the raw scan)
+        self.adj_sliders: dict[str, QSlider] = {}
+        adj_grid = QGridLayout()
+        specs = [("exposure", "Exposure (EV)", -200, 200, 0, 100),
+                 ("brightness", "Brightness", -100, 100, 0, 100),
+                 ("contrast", "Contrast", -100, 100, 0, 100),
+                 ("warmth", "Warmth (blue ↔ orange)", -100, 100, 0, 100),
+                 ("tint", "Tint (magenta ↔ green)", -100, 100, 0, 100),
+                 ("headroom", "Highlight headroom", 0, 50, 10, 100)]
+        self.adj_scale = {k: sc for k, _, _, _, _, sc in specs}
+        self.adj_default = {k: d for k, _, _, _, d, _ in specs}
+        self.adj_values: dict[str, QLabel] = {}
+        for row, (key, label, lo, hi, dflt, _sc) in enumerate(specs):
+            sl = QSlider(Qt.Horizontal)
+            sl.setRange(lo, hi)
+            sl.setValue(dflt)
+            sl.setEnabled(False)
+            sl.valueChanged.connect(self._adjust_changed)
+            sl.mouseDoubleClickEvent = lambda ev, s=sl, d=dflt: s.setValue(d)
+            val = QLabel("")
+            val.setMinimumWidth(40)
+            adj_grid.addWidget(QLabel(label), row, 0)
+            adj_grid.addWidget(sl, row, 1)
+            adj_grid.addWidget(val, row, 2)
+            self.adj_sliders[key] = sl
+            self.adj_values[key] = val
+        self.btn_adj_reset = QPushButton("Reset frame")
+        self.btn_adj_all = QPushButton("Apply to all frames")
+        for b in (self.btn_adj_reset, self.btn_adj_all):
+            b.setEnabled(False)
+        self.btn_adj_reset.clicked.connect(self._adjust_reset)
+        self.btn_adj_all.clicked.connect(self._adjust_all)
+        adj_btns = QHBoxLayout()
+        adj_btns.addWidget(self.btn_adj_reset)
+        adj_btns.addWidget(self.btn_adj_all)
+        adj_btns.addStretch(1)
+        adj_box = QGroupBox("Adjust selected frame (double-click a slider to reset it; Save JPEGs applies)")
+        adj_lay = QVBoxLayout(adj_box)
+        adj_lay.addLayout(adj_grid)
+        adj_lay.addLayout(adj_btns)
+        self._adj_timer = QTimer(self)
+        self._adj_timer.setSingleShot(True)
+        self._adj_timer.setInterval(120)
+        self._adj_timer.timeout.connect(self._adjust_live)
+
         right = QVBoxLayout()
         right.addWidget(self.preview, 1)
         right.addLayout(rot)
+        right.addWidget(adj_box)
         right.addWidget(self.thumbs)
         right_w = QWidget()
         right_w.setLayout(right)
@@ -272,6 +319,7 @@ class MainWindow(QMainWindow):
         self.btn_save.setEnabled(not busy and bool(self.session.inputs))
         for b in self.rot_btns:
             b.setEnabled(not busy and self.thumbs.currentRow() >= 0)
+        self._set_adjust_enabled()
         self.progress.setRange(0, 0 if busy else 1)
 
     def _run(self, work: Callable[[], None], done: Callable[[], None]) -> None:
@@ -393,6 +441,74 @@ class MainWindow(QMainWindow):
         self.frame_label.setText(f"Frame {n}" if n is not None else "")
         for b in self.rot_btns:
             b.setEnabled(not self.busy and n is not None)
+        self._load_adjust(n)
+        self._set_adjust_enabled()
+
+    # -- manual adjustments ------------------------------------------------
+    def _set_adjust_enabled(self) -> None:
+        on = not self.busy and self._current_frame() is not None
+        for w in (*self.adj_sliders.values(), self.btn_adj_reset, self.btn_adj_all):
+            w.setEnabled(on)
+
+    def _adjust_from_sliders(self) -> Adjust:
+        v = {k: s.value() / self.adj_scale[k] for k, s in self.adj_sliders.items()}
+        head = v.pop("headroom")
+        return Adjust(headroom=None if self.adj_sliders["headroom"].value()
+                      == self.adj_default["headroom"] else head, **v)
+
+    def _load_adjust(self, n: int | None) -> None:
+        a = self.session.get_adjust(n) if n is not None else Adjust()
+        vals = {"exposure": a.exposure, "brightness": a.brightness, "contrast": a.contrast,
+                "warmth": a.warmth, "tint": a.tint,
+                "headroom": a.headroom if a.headroom is not None
+                else self.adj_default["headroom"] / self.adj_scale["headroom"]}
+        for k, s in self.adj_sliders.items():
+            s.blockSignals(True)
+            s.setValue(round(vals[k] * self.adj_scale[k]))
+            s.blockSignals(False)
+            self.adj_values[k].setText(f"{s.value() / self.adj_scale[k]:.2f}")
+
+    def _adjust_changed(self) -> None:
+        n = self._current_frame()
+        if self.busy or n is None:
+            return
+        for k, s in self.adj_sliders.items():
+            self.adj_values[k].setText(f"{s.value() / self.adj_scale[k]:.2f}")
+        self.session.set_adjust(n, self._adjust_from_sliders())
+        self._adj_timer.start()
+
+    def _adjust_live(self) -> None:
+        n = self._current_frame()
+        if self.busy or n is None:
+            return
+        arr = self.session.adjusted_preview(n)
+        h, w, _ = arr.shape
+        img = QImage(arr.data, w, h, 3 * w, QImage.Format_RGB888).copy()
+        pix = QPixmap.fromImage(img)
+        self.pixmaps[n] = pix
+        self.preview.set_pixmap(pix)
+        item = self.thumbs.currentItem()
+        if item is not None:
+            item.setIcon(QIcon(pix.scaled(THUMB, THUMB, Qt.KeepAspectRatio,
+                                          Qt.SmoothTransformation)))
+
+    def _adjust_reset(self) -> None:
+        n = self._current_frame()
+        if n is None or self.busy:
+            return
+        self.session.set_adjust(n, Adjust())
+        self._load_adjust(n)
+        self._adjust_live()
+
+    def _adjust_all(self) -> None:
+        n = self._current_frame()
+        if n is None or self.busy:
+            return
+        a = self.session.get_adjust(n)
+        for m, _ in self.session.inputs:
+            self.session.set_adjust(m, a)
+        self._append("adjustments applied to all frames; Save JPEGs writes them")
+        self._redevelop()
 
     def _rotate_selected(self, degrees: int) -> None:
         n = self._current_frame()

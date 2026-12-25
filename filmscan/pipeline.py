@@ -16,6 +16,20 @@ SUBSAMPLE = 8
 
 
 @dataclass
+class Adjust:
+    """Per-frame manual corrections (all neutral at 0)."""
+    exposure: float = 0.0      # EV, added to the global exposure
+    brightness: float = 0.0    # -1..1
+    contrast: float = 0.0      # -1..1
+    warmth: float = 0.0        # -1 (blue) .. 1 (orange)
+    tint: float = 0.0          # -1 (magenta) .. 1 (green)
+    headroom: float | None = None   # None: the global value
+
+    def neutral(self) -> bool:
+        return self == Adjust()
+
+
+@dataclass
 class DevelopOptions:
     film: str = "color-neg"
     extra_rotation: int = 0                      # degrees cw, after the fixed 90
@@ -28,6 +42,7 @@ class DevelopOptions:
     headroom: float = 0.10                       # extra range above the white level (no clipping)
     exposure: float = 0.0                        # EV, applied last
     margin: float = 0.08                         # border ignored for the statistics
+    frame_adjust: dict[int, Adjust] = field(default_factory=dict)
     low_pct: float = 0.5
     high_pct: float = 99.5
     target_mid: float = 0.45
@@ -35,6 +50,59 @@ class DevelopOptions:
     quality: int = 95
     tiff16: bool = False                         # also write 16 bit TIFFs
     dpi: int = 2820
+
+
+def apply_adjust(x: np.ndarray, ev: float, a: Adjust | None) -> np.ndarray:
+    """Exposure (EV), brightness, contrast, warmth and tint on a float 0..1 image."""
+    a = a or Adjust()
+    ev += a.exposure
+    if not (ev or a.brightness or a.contrast or a.warmth or a.tint):
+        return x
+    x = x * (2.0 ** ev)
+    if a.brightness:
+        x = x + a.brightness * 0.5
+    if a.contrast:
+        x = (x - 0.5) * (1.0 + a.contrast) + 0.5
+    if a.warmth or a.tint:
+        gain = np.array([1 + 0.3 * a.warmth, 1 + 0.3 * a.tint, 1 - 0.3 * a.warmth],
+                        dtype=np.float32)
+        x = x * gain.reshape(1, 1, 3)
+    return np.clip(x, 0.0, 1.0)
+
+
+def _stats_crop(img: np.ndarray, opt: "DevelopOptions", step: int) -> np.ndarray:
+    s = img[::step, ::step]
+    my, mx = int(s.shape[0] * opt.margin), int(s.shape[1] * opt.margin)
+    return s[my:s.shape[0] - my, mx:s.shape[1] - mx]
+
+
+def _frame_params(group, opt, n):
+    """film base + levels (with headroom) from one frame's statistics crop."""
+    base = None
+    if opt.film != "slide":
+        base = (np.asarray(opt.base, dtype=np.float32) / 65535.0 if opt.base is not None
+                else imaging.estimate_film_base(group, opt.base_pct, stride=1))
+    adj = opt.frame_adjust.get(n)
+    head = adj.headroom if adj and adj.headroom is not None else opt.headroom
+    lv = imaging.stats_levels([imaging.signal(s, opt.film, base) for s in group], opt.film,
+                              opt.low_pct, opt.high_pct, stride=1)
+    lv = imaging.Levels(lv.lo, lv.hi + head * (lv.hi - lv.lo))
+    return imaging.DevelopParams(film=opt.film, base=base, levels=lv, low_pct=opt.low_pct,
+                                 high_pct=opt.high_pct, target_mid=opt.target_mid,
+                                 auto_tone=opt.auto_tone)
+
+
+def develop_preview(img: np.ndarray, n: int, opt: "DevelopOptions") -> np.ndarray:
+    """Fast uint8 development of an already rotated (fixed 90) and sub-sampled
+    raw frame, for live previews: per-frame statistics, rotation, flip, adjustments."""
+    params = _frame_params([_stats_crop(img, opt, 1)], opt, n)
+    turns = frame_turns(n, opt)
+    if turns:
+        img = imaging.rotate(img, turns)
+    if opt.frame_flip.get(n, opt.flip):
+        img = np.ascontiguousarray(img[:, ::-1])
+    x = apply_adjust(imaging.develop_float(img, params), opt.exposure, opt.frame_adjust.get(n))
+    return imaging.to_uint8(x)
 
 
 def _srgb_icc() -> bytes | None:
@@ -124,11 +192,12 @@ def develop_strip(inputs: list[tuple[int, Path]], outdir: Path, prefix: str,
         if opt.levels_scope == "strip":
             b, lv = sbase, slevels
         else:
-            b = find_base([small[i]])
-            lv = find_levels([small[i]], b)
+            pr = _frame_params([small[i]], opt, inputs[i][0])
+            params_for.append(pr)
             log(f"frame {inputs[i][0]}: film base "
-                + (" ".join(f"{v:.3f}" for v in b) if b is not None else "-")
-                + "  levels hi: " + " ".join(f"{v:.3f}" for v in lv.hi))
+                + (" ".join(f"{v:.3f}" for v in pr.base) if pr.base is not None else "-")
+                + "  levels hi: " + " ".join(f"{v:.3f}" for v in pr.levels.hi))
+            continue
         params_for.append(imaging.DevelopParams(
             film=opt.film, base=b, levels=lv, low_pct=opt.low_pct,
             high_pct=opt.high_pct, target_mid=opt.target_mid,
@@ -146,8 +215,7 @@ def develop_strip(inputs: list[tuple[int, Path]], outdir: Path, prefix: str,
             img = np.ascontiguousarray(img[:, ::-1])
         num = (numbers or {}).get(n, n)
         x = imaging.develop_float(img, params)
-        if opt.exposure:
-            x = np.clip(x * (2.0 ** opt.exposure), 0.0, 1.0)
+        x = apply_adjust(x, opt.exposure, opt.frame_adjust.get(n))
         rgb = imaging.to_uint8(x)
         grey = opt.film == "bw-neg"
         if opt.tiff16:
