@@ -235,34 +235,47 @@ class App(ttk.Frame):
     def _acquire(self) -> None:
         extra = self._extra_args()
         out = Path(self.outdir.get()).expanduser()
+        for w in self.strip.winfo_children():
+            w.destroy()
+        self.photos = []
 
         def work() -> None:
-            self.session.acquire(extra, self._log, self.cancel.is_set, out)
+            self.session.acquire(extra, self._log, self.cancel.is_set, out,
+                                 on_preview=self._live_thumb)
             self._log("developing preview…")
             self.session.preview(self._log)
 
         self._run(work, self._show_thumbs)
+
+    def _add_cell(self, n: int, path: Path) -> None:
+        im = Image.open(path)
+        im.thumbnail((THUMB, THUMB))
+        ph = ImageTk.PhotoImage(im)
+        self.photos.append(ph)
+        cell = ttk.Frame(self.strip, padding=4)
+        cell.pack(side="left")
+        ttk.Label(cell, image=ph).pack()
+        ttk.Label(cell, text=f"Frame {n}").pack()
+        row = ttk.Frame(cell)
+        row.pack()
+        for text, deg in (("⟲", 270), ("⟳", 90), ("180°", 180)):
+            ttk.Button(row, text=text, width=4,
+                       command=lambda n=n, d=deg: self._rotate(n, d)).pack(side="left")
+        ttk.Button(row, text="⇋", width=3,
+                   command=lambda n=n: self._flip(n)).pack(side="left")
+
+    def _live_thumb(self, n: int) -> None:
+        """Called from the scan thread: show the frame as soon as it is scanned."""
+        path = self.session.previews[n]
+        self.q.put(lambda: (self._add_cell(n, path),
+                            self._append(f"frame {n} is ready to inspect (quick preview)")))
 
     def _show_thumbs(self) -> None:
         for w in self.strip.winfo_children():
             w.destroy()
         self.photos = []
         for n, path in self.session.previews.items():
-            im = Image.open(path)
-            im.thumbnail((THUMB, THUMB))
-            ph = ImageTk.PhotoImage(im)
-            self.photos.append(ph)
-            cell = ttk.Frame(self.strip, padding=4)
-            cell.pack(side="left")
-            ttk.Label(cell, image=ph).pack()
-            ttk.Label(cell, text=f"Frame {n}").pack()
-            row = ttk.Frame(cell)
-            row.pack()
-            for text, deg in (("⟲", 270), ("⟳", 90), ("180°", 180)):
-                ttk.Button(row, text=text, width=4,
-                           command=lambda n=n, d=deg: self._rotate(n, d)).pack(side="left")
-            ttk.Button(row, text="⇋", width=3,
-                       command=lambda n=n: self._flip(n)).pack(side="left")
+            self._add_cell(n, path)
         self._append(f"{len(self.session.previews)} frame(s) ready. Raw scans are already in "
                      f"{Path(self.outdir.get()) / 'raw'}; rotate/flip if needed, then press Save JPEGs.")
 

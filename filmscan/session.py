@@ -41,12 +41,17 @@ class Session:
     # -- acquiring -------------------------------------------------------
     def acquire(self, extra: list[str], log: Log = lambda m: None,
                 cancelled: Callable[[], bool] = lambda: False,
-                outdir: Path | None = None) -> None:
+                outdir: Path | None = None,
+                on_preview: Callable[[int], None] | None = None) -> None:
         """Scan (or, with --from-pnm in `extra`, load) the raw frames.
 
         With `outdir`, every scanned frame is written to `outdir/raw/` right
         away (<prefix>_<nn>.pnm), so nothing is lost if a later frame fails or
-        the program ends; the numbers are fixed now and reused by save()."""
+        the program ends; the numbers are fixed now and reused by save().
+
+        `on_preview(n)` is called after each scanned frame once a quick
+        preview of it (levels from that frame alone) is in `self.previews`;
+        the strip-consistent preview() replaces them when the run is over."""
         args = parse_scan_args(self._tmp / "unused", extra)
         self.args = args
         self.raw_outdir = None
@@ -71,7 +76,19 @@ class Session:
             rawdir = self._tmp / "raw"
             shutil.rmtree(rawdir, ignore_errors=True)
             rawdir.mkdir()
-        self.inputs = run_scan(args, rawdir, log, cancelled, self.numbers)
+        self.inputs = []
+
+        def frame_done(n: int, path: Path) -> None:
+            self.inputs.append((n, path))
+            try:
+                self.previews[n] = self.preview_frame(n, path)
+            except Exception as exc:   # a preview problem must not stop the scan
+                log(f"frame {n}: preview failed: {exc}")
+                return
+            if on_preview:
+                on_preview(n)
+
+        self.inputs = run_scan(args, rawdir, log, cancelled, self.numbers, frame_done)
         if not self.inputs:
             raise ValueError("no frame could be scanned")
 
@@ -104,6 +121,15 @@ class Session:
                               self._options(PREVIEW_QUALITY, tiff16=False), log)
         self.previews = {n: f for (n, _), f in zip(self.inputs, files)}
         return self.previews
+
+    def preview_frame(self, n: int, path: Path) -> Path:
+        """Quick preview of a single frame (its own levels and film base)."""
+        pdir = self._tmp / "preview_live"
+        pdir.mkdir(exist_ok=True)
+        opt = self._options(PREVIEW_QUALITY, tiff16=False)
+        opt.levels_scope = "frame"
+        (f,) = develop_strip([(n, path)], pdir, "live", opt, lambda m: None, {n: n})
+        return f
 
     def rotate(self, frame: int, degrees: int) -> None:
         if degrees % 90 or frame not in dict(self.inputs):

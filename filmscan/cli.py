@@ -180,7 +180,10 @@ def build_parser() -> argparse.ArgumentParser:
 def run_scan(args: argparse.Namespace, rawdir: Path,
              log=lambda m: print(m, file=sys.stderr),
              cancelled=lambda: False,
-             numbers: dict[int, int] | None = None) -> list[tuple[int, Path]]:
+             numbers: dict[int, int] | None = None,
+             on_frame=None) -> list[tuple[int, Path]]:
+    """Scan the frames of `args`. `on_frame(n, path)` is called right after
+    each successfully scanned frame (the GUI shows it at once)."""
     device = args.device
     if device is None and not args.dry_run:
         try:
@@ -235,6 +238,8 @@ def run_scan(args: argparse.Namespace, rawdir: Path,
             continue
         log(f"frame {n}: ok ({depth} bit), raw scan: {out}")
         got.append((n, out))
+        if on_frame:
+            on_frame(n, out)
     return got
 
 

@@ -138,3 +138,28 @@ def test_raw_autosave_is_removed_after_save_without_keep_raw(session, tmp_path):
     session.save(out)
     assert sorted(p.name for p in out.glob("*.jpg")) == ["strip_01.jpg", "strip_02.jpg"]
     assert not (out / "raw").exists()
+
+
+def test_each_frame_is_previewed_right_after_it_is_scanned(session, tmp_path):
+    import stat, sys, test_cli
+    from filmscan.pnm import write_pnm
+    from conftest import make_scene, scene_to_negative
+    neg = tmp_path / "frame.pnm"
+    write_pnm(neg, (scene_to_negative(make_scene()) * 255).astype(np.uint8))
+    sc = tmp_path / "scanimage"
+    sc.write_text(f"#!{sys.executable}\n" + test_cli.FAKE_OPTIONS
+                  + f"sys.stdout.buffer.write(open({str(neg)!r}, 'rb').read())\n")
+    sc.chmod(sc.stat().st_mode | stat.S_IEXEC)
+    seen = []
+
+    def on_preview(n):
+        # at this moment only frames 1..n exist: the preview is there before the next scan starts
+        seen.append((n, sorted(session.previews), session.previews[n].is_file(),
+                     Image.open(session.previews[n]).size))
+
+    session.acquire(["--frames", "3", "--scanimage", str(sc), "--pause", "0"],
+                    outdir=tmp_path / "o", on_preview=on_preview)
+    assert [s[:3] for s in seen] == [(1, [1], True), (2, [1, 2], True), (3, [1, 2, 3], True)]
+    assert seen[0][3] == (96, 64)     # developed (the synthetic raw is not pre-rotated)
+    session.preview()                 # the strip-consistent preview replaces the quick ones
+    assert sorted(session.previews) == [1, 2, 3]

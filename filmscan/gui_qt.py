@@ -33,6 +33,7 @@ class Worker(QObject):
     log = Signal(str)
     finished = Signal()
     failed = Signal(str)
+    frame_ready = Signal(int)   # a frame was scanned and its quick preview exists
 
     def start(self, work: Callable[[], None]) -> None:
         def target() -> None:
@@ -234,6 +235,7 @@ class MainWindow(QMainWindow):
 
         self.worker = Worker()
         self.worker.log.connect(self._append)
+        self.worker.frame_ready.connect(self._live_thumb)
         self.worker.failed.connect(self._error)
         self.worker.finished.connect(self._finish)
         self._done: Callable[[], None] = lambda: None
@@ -305,8 +307,13 @@ class MainWindow(QMainWindow):
         out = Path(self.outdir.text()).expanduser()
         sig = self.worker.log
 
+        self.thumbs.clear()
+        self.pixmaps = {}
+        self.preview.set_pixmap(None)
+
         def work() -> None:
-            self.session.acquire(extra, sig.emit, self.cancel.is_set, out)
+            self.session.acquire(extra, sig.emit, self.cancel.is_set, out,
+                                 on_preview=self.worker.frame_ready.emit)
             sig.emit("developing preview…")
             self.session.preview(sig.emit)
 
@@ -321,6 +328,26 @@ class MainWindow(QMainWindow):
             self.session.preview(sig.emit)
 
         self._run(work, self._show_thumbs)
+
+    def _live_thumb(self, n: int) -> None:
+        """Show a frame as soon as it is scanned (quick preview; the final
+        strip-consistent preview replaces it when the run is over)."""
+        pix = QPixmap(str(self.session.previews[n]))
+        self.pixmaps[n] = pix
+        icon = QIcon(pix.scaled(THUMB, THUMB, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        for row in range(self.thumbs.count()):
+            item = self.thumbs.item(row)
+            if item.data(Qt.UserRole) == n:
+                item.setIcon(icon)
+                break
+        else:
+            item = QListWidgetItem(icon, f"Frame {n}")
+            item.setData(Qt.UserRole, n)
+            item.setTextAlignment(Qt.AlignHCenter)
+            self.thumbs.addItem(item)
+        if self.thumbs.currentRow() < 0:
+            self.thumbs.setCurrentRow(0)
+        self._append(f"frame {n} is ready to inspect (quick preview)")
 
     def _show_thumbs(self) -> None:
         keep = max(self.thumbs.currentRow(), 0)
