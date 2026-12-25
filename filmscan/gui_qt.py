@@ -104,8 +104,11 @@ class MainWindow(QMainWindow):
         self.quality.setValue(95)
         self.keep_raw = QCheckBox("Keep raw scans")
         self.tiff16 = QCheckBox("Also write 16 bit TIFF")
-        self.autofocus = QCheckBox("Autofocus")
-        self.autofocus.setChecked(True)
+        self.autofocus = QCheckBox("Autofocus (experimental)")
+        self.sixteen = QCheckBox("16 bit scan (experimental)")
+        self.focus = QLineEdit()
+        self.focus.setPlaceholderText("manual focus value, empty = default")
+        self.resolution = QLineEdit("2820")
         self.overwrite = QCheckBox("Allow overwriting existing files")
         self.flip_check = QCheckBox("Flip all frames horizontally (mirrored text)")
         self.calib_check = QCheckBox("Calibrate at start and before the first scan")
@@ -130,7 +133,10 @@ class MainWindow(QMainWindow):
         form.addRow("JPEG quality", self.quality)
         form.addRow(self.keep_raw)
         form.addRow(self.tiff16)
+        form.addRow("Resolution (dpi)", self.resolution)
+        form.addRow("Focus", self.focus)
         form.addRow(self.autofocus)
+        form.addRow(self.sixteen)
         form.addRow(self.overwrite)
         form.addRow(self.flip_check)
         form.addRow(self.calib_check)
@@ -273,7 +279,8 @@ class MainWindow(QMainWindow):
                          self.quality.value(), self.prefix.text(), self.start.text(),
                          self.overwrite.isChecked(), self.keep_raw.isChecked(),
                          self.tiff16.isChecked(), self.autofocus.isChecked(),
-                         self.pnm_files, self.flip_check.isChecked())
+                         self.pnm_files, self.flip_check.isChecked(),
+                         self.sixteen.isChecked(), self.focus.text(), self.resolution.text())
 
     # -- actions ---------------------------------------------------------
     def _scan(self) -> None:

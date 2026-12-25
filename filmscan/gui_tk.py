@@ -52,7 +52,10 @@ class App(ttk.Frame):
         self.quality = tk.IntVar(value=95)
         self.keep_raw = tk.BooleanVar(value=False)
         self.tiff16 = tk.BooleanVar(value=False)
-        self.autofocus = tk.BooleanVar(value=True)
+        self.autofocus = tk.BooleanVar(value=False)
+        self.sixteen = tk.BooleanVar(value=False)
+        self.focus = tk.StringVar(value="")
+        self.resolution = tk.StringVar(value="2820")
         self.calib = tk.BooleanVar(value=True)
         self.flip = tk.BooleanVar(value=False)
         self.scanner = tk.StringVar(value="not checked yet")
@@ -86,13 +89,20 @@ class App(ttk.Frame):
             row=r, column=0, sticky="w")
         ttk.Checkbutton(f, text="Also 16 bit TIFF", variable=self.tiff16).grid(
             row=r, column=1, sticky="w")
-        ttk.Checkbutton(f, text="Autofocus", variable=self.autofocus).grid(
+        ttk.Checkbutton(f, text="Autofocus (experimental)", variable=self.autofocus).grid(
             row=r, column=2, sticky="w")
         ttk.Label(f, text="First number (empty = continue)").grid(
             row=r, column=3, columnspan=2, sticky="e")
         ttk.Entry(f, textvariable=self.start, width=6).grid(row=r, column=5)
         ttk.Checkbutton(f, text="Overwrite", variable=self.overwrite).grid(
             row=r, column=6, sticky="w")
+        r += 1
+        ttk.Checkbutton(f, text="16 bit (experimental)", variable=self.sixteen).grid(
+            row=r, column=0, sticky="w")
+        ttk.Label(f, text="Focus").grid(row=r, column=1, sticky="e")
+        ttk.Entry(f, textvariable=self.focus, width=7).grid(row=r, column=2, sticky="w")
+        ttk.Label(f, text="Resolution (dpi)").grid(row=r, column=3, sticky="e")
+        ttk.Entry(f, textvariable=self.resolution, width=7).grid(row=r, column=4, sticky="w")
         r += 1
         ttk.Checkbutton(f, text="Flip all frames (mirrored text)", variable=self.flip).grid(
             row=r, column=3, columnspan=3, sticky="w")
@@ -203,7 +213,8 @@ class App(ttk.Frame):
         return scan_args(self.film.get(), self.frames.get(), self.quality.get(),
                          self.name.get(), self.start.get(), self.overwrite.get(),
                          self.keep_raw.get(), self.tiff16.get(),
-                         self.autofocus.get(), self.pnm_files, self.flip.get())
+                         self.autofocus.get(), self.pnm_files, self.flip.get(),
+                         self.sixteen.get(), self.focus.get(), self.resolution.get())
 
     # -- actions ---------------------------------------------------------
     def _scan(self) -> None:

@@ -1,7 +1,7 @@
 # dual3-filmscan
 
 Scan a whole film strip with the Minolta Dimage Scan Dual III on Linux and get
-positive JPEGs: one command, all frames, autofocus, rotation, negative
+positive JPEGs: one command, all frames, rotation, negative
 inversion and automatic levels.
 
 It is a thin Python layer on top of SANE: the scanner is driven by
@@ -35,7 +35,7 @@ holder), then the film holder inserted. Check that `scanimage -L` lists the
 scanner.
 
 ```sh
-# scan 6 frames of a colour negative strip at 2820 dpi, autofocus on
+# scan 6 frames of a colour negative strip at 2820 dpi (8 bit, no autofocus)
 filmscan scan out/ --frames 6 --name roll01
 
 # keep the raw 16 bit scans for re-developing later
@@ -146,7 +146,7 @@ GUIs were only exercised with raw PNM files, headless: Qt with
 `QT_QPA_PLATFORM=offscreen`, Tk under a virtual X server):
 
 * `scanimage` option names and values (`--frame` is assumed to count from 1,
-  `--autofocus=yes`; the bit depth is chosen with `--mode`: `16bit Color`, or
+  `--autofocus=yes` and `--focus N`, both OFF by default until verified on hardware; the bit depth is chosen with `--mode`: `16bit Color`, or
   `Color` for 8 bit, since the backend has no `--depth`), whether the backend
   accepts 16 bit at 2820 dpi (`--depth auto` falls back to the 8 bit mode if the
   error mentions the mode),

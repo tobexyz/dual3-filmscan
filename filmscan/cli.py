@@ -77,9 +77,15 @@ def build_parser() -> argparse.ArgumentParser:
                    help="SANE device name (default: $FILMSCAN_DEVICE, else detected "
                         "with `scanimage -L`: the Minolta, else the first avision device)")
     g.add_argument("--resolution", type=int, default=2820)
-    g.add_argument("--depth", choices=["auto", "16", "8"], default="auto",
-                   help="auto: 16 bit, 8 bit if the backend refuses 16 (default)")
-    g.add_argument("--no-autofocus", action="store_true")
+    g.add_argument("--depth", choices=["auto", "16", "8"], default="8",
+                   help="8: --mode Color (default); 16: --mode '16bit Color' (not verified "
+                        "on the Dual III yet); auto: 16 bit, 8 bit if the mode is refused")
+    g.add_argument("--autofocus", action="store_true",
+                   help="pass --autofocus=yes to the backend (OFF by default: not verified "
+                        "on the Dual III yet)")
+    g.add_argument("--focus", type=int, metavar="N",
+                   help="manual focus value (--focus N of the backend)")
+    g.add_argument("--no-autofocus", action="store_true", help=argparse.SUPPRESS)
     g.add_argument("--timeout", type=float, default=900.0, help="seconds per frame")
     g.add_argument("--scanimage", default=os.environ.get("FILMSCAN_SCANIMAGE", "scanimage"),
                    help="path of scanimage (default: $FILMSCAN_SCANIMAGE, else scanimage)")
@@ -167,7 +173,8 @@ def run_scan(args: argparse.Namespace, rawdir: Path,
                 "no avision scanner listed by scanimage -L: using scanimage's default "
                 "(is it switched on, and the firmware loaded?)")
     settings = ScanSettings(device, args.resolution, args.depth,
-                            not args.no_autofocus, args.timeout, args.scanimage)
+                            args.autofocus and not args.no_autofocus, args.timeout,
+                            args.scanimage, args.focus)
     got: list[tuple[int, Path]] = []
     for n in args.frames:
         if cancelled():
@@ -178,7 +185,7 @@ def run_scan(args: argparse.Namespace, rawdir: Path,
             depth = 8 if args.depth == "8" else 16
             print(" ".join(build_command(settings, n, depth)), f"> {out}")
             continue
-        log(f"frame {n}: scanning (autofocus + scan can take a minute or two)")
+        log(f"frame {n}: scanning (can take a minute or two)")
         try:
             depth = scan_frame(settings, n, out, log, cancelled)
         except ScanError as exc:

@@ -24,10 +24,11 @@ class ScanError(RuntimeError):
 class ScanSettings:
     device: str | None = None
     resolution: int = 2820
-    depth: str = "auto"      # "16", "8" or "auto" (try 16, fall back to 8)
-    autofocus: bool = True
+    depth: str = "8"         # "8", "16" or "auto" (try 16, fall back to 8)
+    autofocus: bool = False  # not verified on the Dual III: off unless asked for
     timeout: float = 900.0   # seconds per frame
     scanimage: str = "scanimage"
+    focus: int | None = None  # manual focus value; None: the backend's default
 
 
 # The avision backend has no --depth option: the bit depth is part of --mode.
@@ -40,6 +41,8 @@ def build_command(s: ScanSettings, frame: int, depth: int) -> list[str]:
         cmd += ["-d", s.device]
     cmd += ["--format=pnm", "--mode", MODES[depth],
             "--resolution", str(s.resolution), "--frame", str(frame)]
+    if s.focus is not None:
+        cmd += ["--focus", str(s.focus)]
     if s.autofocus:
         cmd.append("--autofocus=yes")
     return cmd

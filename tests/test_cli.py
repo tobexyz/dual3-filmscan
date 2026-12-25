@@ -56,11 +56,12 @@ def test_parse_frames():
 
 
 def test_build_command():
-    cmd = build_command(ScanSettings(device="avision:libusb:001:004"), 3, 16)
+    cmd = build_command(ScanSettings(device="avision:libusb:001:004"), 3, 8)
     assert cmd == ["scanimage", "-d", "avision:libusb:001:004", "--format=pnm",
-                   "--mode", "16bit Color", "--resolution", "2820",
-                   "--frame", "3", "--autofocus=yes"]
-    assert "--autofocus=yes" not in build_command(ScanSettings(autofocus=False), 1, 8)
+                   "--mode", "Color", "--resolution", "2820", "--frame", "3"]
+    cmd = build_command(ScanSettings(autofocus=True, focus=-24), 1, 16)
+    assert "--autofocus=yes" in cmd
+    assert cmd[cmd.index("--focus") + 1] == "-24" and "16bit Color" in cmd
 
 
 def test_dry_run_prints_commands(capsys, tmp_path):
@@ -289,7 +290,7 @@ def test_stderr_is_streamed_and_command_logged(tmp_path):
     """)
     lines = []
     scan_frame(ScanSettings(device="d", scanimage=str(sc)), 1, tmp_path / "o.pnm", lines.append)
-    assert lines[0].startswith("$ ") and "--mode 16bit Color" in lines[0] and "-d d" in lines[0]
+    assert lines[0].startswith("$ ") and "--mode Color" in lines[0] and "-d d" in lines[0]
     assert "progress 1" in lines
 
 
@@ -322,3 +323,23 @@ def test_backend_calibration_via_help(tmp_path):
     bad = _script(tmp_path, "bad", 'sys.stderr.write("Error during device I/O\\n"); sys.exit(1)\n')
     with pytest.raises(ScanError, match="device I/O"):
         backend_calibrate(str(bad), None)
+
+
+def test_defaults_are_8bit_without_autofocus(tmp_path, capsys):
+    cli.main(["scan", str(tmp_path), "--frames", "1", "--dry-run"])
+    out = capsys.readouterr().out
+    assert "--mode Color" in out and "autofocus" not in out and "--focus" not in out
+    cli.main(["scan", str(tmp_path), "--frames", "1", "--dry-run", "--autofocus", "--focus", "5",
+              "--depth", "16"])
+    out = capsys.readouterr().out
+    assert "16bit Color" in out and "--autofocus=yes" in out and "--focus 5" in out
+
+
+def test_gui_scan_args_defaults():
+    from filmscan.guicommon import scan_args
+    a = scan_args("Colour negative", "6", 95, "strip")
+    assert "--autofocus" not in a and a[a.index("--depth") + 1] == "8"
+    a = scan_args("Colour negative", "6", 95, "strip", autofocus=True, sixteen_bit=True,
+                  focus="-24", resolution="600")
+    assert "--autofocus" in a and a[a.index("--depth") + 1] == "16"
+    assert a[a.index("--focus") + 1] == "-24" and a[a.index("--resolution") + 1] == "600"
