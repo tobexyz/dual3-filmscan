@@ -91,7 +91,7 @@ def find_scanner() -> str:
     if forced:
         return f"{forced} (from FILMSCAN_DEVICE)"
     try:
-        dev = detect_device(os.environ.get("FILMSCAN_SCANIMAGE", "scanimage"))
+        dev = detect_device(os.environ.get("FILMSCAN_SCANIMAGE", "scanimage"), refresh=True)
     except ScanError as exc:
         return f"not detected: {exc}"
     return dev or "not found: switch the scanner on and upload the firmware, then Refresh"

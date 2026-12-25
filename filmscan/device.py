@@ -158,6 +158,8 @@ def upload_firmware(path: Path, log: Log, force: bool = False, save: Path | None
         fw.write_bytes(image)
         rc = run_helper([str(helper), *(["--force"] if force else []), str(fw)], log, cancelled)
     _check(rc, "firmware upload", USB_HINT)
+    from .scan import clear_device_cache
+    clear_device_cache()   # the scanner re-enumerates with a new USB number
 
 
 def read_calibration(log: Log, save_prefix: str | None = None,

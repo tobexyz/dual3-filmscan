@@ -225,13 +225,15 @@ def test_pick_device():
         "device \u2018avision:libusb:002:003\u2019 is a Minolta Dual\n")) == "avision:libusb:002:003"
 
 
-def test_scan_detects_device_each_run(fake_scanimage, tmp_path, monkeypatch, capsys):
+def test_scan_detects_device_each_process(fake_scanimage, tmp_path, monkeypatch, capsys):
     monkeypatch.delenv("FILMSCAN_DEVICE", raising=False)
     monkeypatch.setenv("FAKE_L", LIST)
     cli.main(["scan", str(tmp_path / "o"), "--frames", "1", "--scanimage", str(fake_scanimage)])
     assert "scanner: avision:libusb:001:031" in capsys.readouterr().err
     assert "-d avision:libusb:001:031 " in (tmp_path / "argv.log").read_text()
-    # after a power cycle the number differs: detected again, nothing cached
+    # a new process after a power cycle (the number differs) detects it again
+    from filmscan.scan import clear_device_cache
+    clear_device_cache()
     monkeypatch.setenv("FAKE_L", LIST.replace("001:031", "001:044"))
     cli.main(["scan", str(tmp_path / "o2"), "--frames", "1", "--scanimage", str(fake_scanimage)])
     assert "-d avision:libusb:001:044 " in (tmp_path / "argv.log").read_text()
@@ -369,8 +371,8 @@ def test_busy_scanner_is_retried_with_growing_waits(tmp_path, monkeypatch, capsy
     err = capsys.readouterr().err
     assert rc == 0 and len(list((tmp_path / "o").glob("*.jpg"))) == 2
     assert err.count("scanner busy") == 2
-    assert [w for w in waits if w != 5.0] == [10.0]       # 5, 10 for the retries; 5 = pause
-    assert err.count("retry 1/3") == 1 and err.count("retry 2/3") == 1
+    assert waits == [5.0, 10.0, 10.0]     # two retry waits of frame 1, then the pause before frame 2
+    assert err.count("retry 1/4") == 1 and err.count("retry 2/4") == 1
 
 
 def test_retries_give_up_and_timeouts_are_not_retried(tmp_path, monkeypatch, capsys):
@@ -417,3 +419,40 @@ def test_gui_16bit_checkbox_gives_16bit_tiff_args():
     a = scan_args("Colour negative", "1", 95, "s", tiff16=True, sixteen_bit=True)
     parsed = cli.build_parser().parse_args(["scan", "x", *a])
     assert parsed.depth == "16" and parsed.tiff16
+
+
+def test_scanimage_L_runs_once_and_is_cached(tmp_path, monkeypatch):
+    from filmscan import scan
+    cnt = tmp_path / "L.count"
+    sc = _script(tmp_path, "scanimage", f"""
+        open({str(cnt)!r}, "a").write("x")
+        sys.stdout.write("device `avision:libusb:001:031' is a MINOLTA FS-V3\\n")
+    """)
+    assert scan.detect_device(str(sc)) == "avision:libusb:001:031"
+    assert scan.detect_device(str(sc)) == "avision:libusb:001:031"
+    assert cnt.read_text() == "x"                       # second call: from the cache
+    scan.detect_device(str(sc), refresh=True)
+    assert cnt.read_text() == "xx"
+    scan.clear_device_cache()
+    scan.detect_device(str(sc))
+    assert cnt.read_text() == "xxx"
+
+
+def test_busy_retry_does_not_ask_scanimage_L_again(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("FILMSCAN_DEVICE", raising=False)
+    Lcnt, cnt = tmp_path / "L", tmp_path / "n"
+    neg = tmp_path / "frame.pnm"
+    write_pnm(neg, (scene_to_negative(make_scene()) * 255).astype(np.uint8))
+    sc = _script(tmp_path, "scanimage", f"""
+        import os
+        if sys.argv[1:] == ["-L"]:
+            open({str(Lcnt)!r}, "a").write("x")
+            sys.stdout.write("device `avision:libusb:001:031' is a MINOLTA FS-V3\\n"); sys.exit(0)
+        n = int(open({str(cnt)!r}).read()) if os.path.exists({str(cnt)!r}) else 0
+        open({str(cnt)!r}, "w").write(str(n + 1))
+        if n < 2:
+            sys.stderr.write("scanimage: open of device x failed: Error during device I/O\\n"); sys.exit(1)
+        sys.stdout.buffer.write(open({str(neg)!r}, "rb").read())
+    """)
+    assert cli.main(["scan", str(tmp_path / "o"), "--frames", "1", "--scanimage", str(sc)]) == 0
+    assert Lcnt.read_text() == "x"            # once at the start, not after the busy errors

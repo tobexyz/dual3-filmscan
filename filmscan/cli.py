@@ -21,6 +21,9 @@ from .scan import ScanError, ScanSettings, build_command, detect_device, scan_fr
 RETRYABLE = re.compile(r"open of device|device I/O|busy", re.I)
 
 
+STALE_DEVICE = re.compile(r"Invalid argument|No such|not found|Access denied", re.I)
+
+
 def sleep_cancellable(seconds: float, cancelled=lambda: False) -> None:
     end = time.monotonic() + seconds
     while time.monotonic() < end and not cancelled():
@@ -98,11 +101,11 @@ def build_parser() -> argparse.ArgumentParser:
                         "--no-autofocus to turn it off)")
     g.add_argument("--focus", type=int, metavar="N",
                    help="manual focus value (--focus N of the backend)")
-    g.add_argument("--pause", type=float, default=5.0, metavar="S",
-                   help="seconds to wait between frames (default 5)")
-    g.add_argument("--retries", type=int, default=3, metavar="N",
+    g.add_argument("--pause", type=float, default=10.0, metavar="S",
+                   help="seconds to wait between frames (default 10)")
+    g.add_argument("--retries", type=int, default=4, metavar="N",
                    help="retries of a frame that fails because the scanner is busy "
-                        "(open/I-O error); waits retry-wait, 2x, 4x ... (default 3)")
+                        "(open/I-O error); waits retry-wait, 2x, 4x ... (default 4)")
     g.add_argument("--retry-wait", type=float, default=5.0, metavar="S",
                    help="first wait before a retry (default 5 s)")
     g.add_argument("--timeout", type=float, default=900.0, help="seconds per frame")
@@ -226,9 +229,11 @@ def run_scan(args: argparse.Namespace, rawdir: Path,
                 log(f"frame {n}: scanner busy ({exc}); waiting {wait:g} s, "
                     f"retry {attempt + 1}/{args.retries}")
                 sleep_cancellable(wait, cancelled)
-                if args.device is None:   # the USB number may have changed
+                # `scanimage -L` talks to the unit: only ask again when the device
+                # name itself looks stale (not for a plain busy/I-O error)
+                if args.device is None and STALE_DEVICE.search(str(exc)):
                     try:
-                        dev = detect_device(args.scanimage)
+                        dev = detect_device(args.scanimage, refresh=True)
                     except ScanError:
                         dev = None
                     if dev and dev != settings.device:

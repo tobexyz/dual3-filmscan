@@ -92,8 +92,10 @@ def run_streamed(cmd: list[str], stdout_path: Path | None, timeout: float,
     try:
         out = stdout_path.open("wb") if stdout_path else open(os.devnull, "wb")
         with out:
-            proc = subprocess.Popen(cmd, stdout=out, stderr=subprocess.PIPE,
-                                    env=scan_env())
+            # stdout goes straight to a file (never through a pipe we would have
+            # to read in time) and stdin is closed, like in a plain shell run
+            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out,
+                                    stderr=subprocess.PIPE, env=scan_env())
             assert proc.stderr is not None
 
             def pump() -> None:
@@ -188,15 +190,34 @@ def pick_device(devices: list[tuple[str, str]]) -> str | None:
     return avision[0][0] if avision else None
 
 
-def detect_device(scanimage: str = "scanimage", timeout: float = 120.0) -> str | None:
+_device_cache: dict[str, str | None] = {}
+
+
+def clear_device_cache() -> None:
+    """Forget the detected device (the scanner re-enumerated: power cycle,
+    firmware upload)."""
+    _device_cache.clear()
+
+
+def detect_device(scanimage: str = "scanimage", timeout: float = 120.0,
+                  refresh: bool = False) -> str | None:
     """Ask `scanimage -L` which device to use (the USB number changes with
-    every power cycle). None if no avision scanner is listed."""
+    every power cycle). None if no avision scanner is listed.
+
+    `scanimage -L` opens the scanner and sends commands to it, so the result
+    is cached for the life of the process: later calls (between frames, for
+    the calibration) do not talk to the unit again. `refresh=True` asks anew."""
+    if not refresh and _device_cache.get(scanimage):
+        return _device_cache[scanimage]
     try:
         res = subprocess.run([scanimage, "-L"], capture_output=True, text=True,
-                             timeout=timeout, check=False, env=scan_env())
+                             timeout=timeout, check=False, env=scan_env(),
+                             stdin=subprocess.DEVNULL)
     except FileNotFoundError as exc:
         raise ScanError(f"{scanimage!r} not found: install sane-utils and the "
                         "Dual III backend") from exc
     except subprocess.TimeoutExpired as exc:
         raise ScanError(f"scanimage -L timed out after {timeout:.0f} s") from exc
-    return pick_device(parse_device_list(res.stdout))
+    dev = pick_device(parse_device_list(res.stdout))
+    _device_cache[scanimage] = dev
+    return dev

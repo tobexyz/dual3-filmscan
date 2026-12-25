@@ -74,7 +74,7 @@ Film types (`--film`): `color-neg` (default), `bw-neg`, `slide`. Orientation
 is manual: all frames get the fixed 90 degree clockwise turn that the holder
 needs; add `--rotate 180` for all frames or `--rotate-frame 3:90` for one.
 
-The scanner is given `--pause` seconds (default 5) between frames. A frame that fails because the scanner is still busy (open or I/O error) is retried `--retries` times (default 3) after 5, 10, 20 s (`--retry-wait`), detecting the device again each time. A frame that still fails is reported and skipped; the others continue.
+The scanner is given `--pause` seconds (default 10) between frames; `scanimage -L` is not run between frames. A frame that fails because the scanner is still busy (open or I/O error) is retried `--retries` times (default 4) after 5, 10, 20, 40 s (`--retry-wait`); the device is detected again only if its name looks stale. A frame that still fails is reported and skipped; the others continue.
 `filmscan scan --help` lists all options.
 
 ## GUI
@@ -102,7 +102,7 @@ raw scans on the next rotate/save, without scanning again.
 ### Using a separately installed SANE
 
 `$FILMSCAN_SCANIMAGE` and `$FILMSCAN_DEVICE` set the defaults of `--scanimage`
-and `--device`. Without a device, every scan runs `scanimage -L` and takes the
+and `--device`. Without a device, a run asks `scanimage -L` once (cached; the GUI's *Refresh* asks again) and takes the
 Minolta (else the first `avision:` device), because the USB number changes
 after each power cycle; the GUI shows the detected device (*Refresh* looks
 again). The firmware and calibration helpers find the scanner by USB id and
