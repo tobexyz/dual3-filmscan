@@ -103,3 +103,36 @@ def scan_frame(s: ScanSettings, frame: int, out: Path) -> int:
         if not (i + 1 < len(depths) and re.search(r"mode|color", last, re.I)):
             break
     raise ScanError(last)
+
+
+_DEVICE_LINE = re.compile(r"device\s+[`'\u2018]([^'\u2019]+)['\u2019]\s+is\s+an?\s+(.*)")
+_DUAL3_WORDS = re.compile(r"dual|fs-v3|dimage|minolta", re.I)
+
+
+def parse_device_list(text: str) -> list[tuple[str, str]]:
+    """(name, description) for every line of `scanimage -L`."""
+    return [(m.group(1), m.group(2).strip()) for ln in text.splitlines()
+            if (m := _DEVICE_LINE.search(ln))]
+
+
+def pick_device(devices: list[tuple[str, str]]) -> str | None:
+    """The Minolta Dual III if listed, else the first avision device."""
+    avision = [(n, d) for n, d in devices if n.startswith("avision:")]
+    for n, d in avision:
+        if _DUAL3_WORDS.search(d):
+            return n
+    return avision[0][0] if avision else None
+
+
+def detect_device(scanimage: str = "scanimage", timeout: float = 120.0) -> str | None:
+    """Ask `scanimage -L` which device to use (the USB number changes with
+    every power cycle). None if no avision scanner is listed."""
+    try:
+        res = subprocess.run([scanimage, "-L"], capture_output=True, text=True,
+                             timeout=timeout, check=False, env=scan_env())
+    except FileNotFoundError as exc:
+        raise ScanError(f"{scanimage!r} not found: install sane-utils and the "
+                        "Dual III backend") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise ScanError(f"scanimage -L timed out after {timeout:.0f} s") from exc
+    return pick_device(parse_device_list(res.stdout))

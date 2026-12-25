@@ -74,6 +74,11 @@ FAKE_OPTIONS = textwrap.dedent("""\
     # backend (no --depth!) and prints backend debug noise when asked to.
     import os, sys
     a = sys.argv[1:]
+    if a == ["-L"]:
+        sys.stdout.write(os.environ.get("FAKE_L", ""))
+        sys.exit(0)
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "argv.log"), "a") as lg:
+        lg.write(" ".join(a) + "\\n")
     modes = ["Color", "16bit Color"]
     i = 0
     seen = {}
@@ -201,3 +206,45 @@ def test_scanimage_and_device_from_environment(monkeypatch):
     assert a.scanimage == "/opt/sane/bin/scanimage" and a.device == "avision:libusb:001:030"
     a = cli.build_parser().parse_args(["scan", "out", "--device", "x"])
     assert a.device == "x"
+
+
+LIST = ("device `net:host:avision:libusb:001:002' is a Network scanner\n"
+        "device `avision:libusb:001:007' is a HP ScanJet 5300\n"
+        "device `avision:libusb:001:031' is a MINOLTA FS-V3 film scanner\n")
+
+
+def test_pick_device():
+    from filmscan.scan import parse_device_list, pick_device
+    assert pick_device(parse_device_list(LIST)) == "avision:libusb:001:031"
+    only_hp = parse_device_list(LIST.splitlines()[1] + "\n")
+    assert pick_device(only_hp) == "avision:libusb:001:007"   # fallback: first avision
+    assert pick_device(parse_device_list("no scanners\n")) is None
+    assert pick_device(parse_device_list(
+        "device \u2018avision:libusb:002:003\u2019 is a Minolta Dual\n")) == "avision:libusb:002:003"
+
+
+def test_scan_detects_device_each_run(fake_scanimage, tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("FILMSCAN_DEVICE", raising=False)
+    monkeypatch.setenv("FAKE_L", LIST)
+    cli.main(["scan", str(tmp_path / "o"), "--frames", "1", "--scanimage", str(fake_scanimage)])
+    assert "scanner: avision:libusb:001:031" in capsys.readouterr().err
+    assert "-d avision:libusb:001:031 " in (tmp_path / "argv.log").read_text()
+    # after a power cycle the number differs: detected again, nothing cached
+    monkeypatch.setenv("FAKE_L", LIST.replace("001:031", "001:044"))
+    cli.main(["scan", str(tmp_path / "o2"), "--frames", "1", "--scanimage", str(fake_scanimage)])
+    assert "-d avision:libusb:001:044 " in (tmp_path / "argv.log").read_text()
+
+
+def test_device_override_skips_detection(fake_scanimage, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_L", LIST)
+    cli.main(["scan", str(tmp_path / "o"), "--frames", "1", "--device", "avision:x",
+              "--scanimage", str(fake_scanimage)])
+    assert "-d avision:x " in (tmp_path / "argv.log").read_text()
+
+
+def test_no_scanner_listed_uses_default(fake_scanimage, tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("FILMSCAN_DEVICE", raising=False)
+    monkeypatch.setenv("FAKE_L", "")
+    cli.main(["scan", str(tmp_path / "o"), "--frames", "1", "--scanimage", str(fake_scanimage)])
+    assert "no avision scanner listed" in capsys.readouterr().err
+    assert "-d" not in (tmp_path / "argv.log").read_text().split()

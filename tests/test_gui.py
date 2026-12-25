@@ -91,3 +91,17 @@ def test_gui_calibration_before_first_scan(root, monkeypatch):
     _pump(app, root, lambda: order == ["cal", "insert", "scan"])
     app._scan()
     assert order[-1] == "scan" and order.count("cal") == 1
+
+
+def test_gui_startup_detects_scanner_then_calibrates(root, monkeypatch):
+    from tkinter import messagebox
+    import filmscan.gui_tk as g
+    order = []
+    monkeypatch.setattr(g, "find_scanner", lambda: order.append("find") or "avision:libusb:001:031")
+    monkeypatch.setattr(g.device, "read_calibration", lambda log, **kw: order.append("cal"))
+    monkeypatch.setattr(messagebox, "askyesnocancel", lambda *a, **kw: True)
+    monkeypatch.setattr(messagebox, "showinfo", lambda *a, **kw: order.append("insert"))
+    app = g.App(root)
+    app.startup_check()
+    _pump(app, root, lambda: order == ["find", "cal", "insert"] and not app.busy)
+    assert app.scanner.get() == "avision:libusb:001:031"

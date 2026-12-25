@@ -63,3 +63,20 @@ CAL_REMOVE_TEXT = ("Remove the film holder from the scanner, then press "
                    "\"Calibrate\". The dark and white reference is read without film.\n\n"
                    "Nothing is stored in the scanner. You can skip this step.")
 CAL_INSERT_TEXT = "Calibration finished. Insert the film holder with the strip now."
+
+
+def find_scanner() -> str:
+    """Text for the 'Scanner:' label: $FILMSCAN_DEVICE, else `scanimage -L`
+    (the USB number changes with every power cycle, so it is never cached
+    for scanning). Never raises."""
+    import os
+
+    from .scan import ScanError, detect_device
+    forced = os.environ.get("FILMSCAN_DEVICE")
+    if forced:
+        return f"{forced} (from FILMSCAN_DEVICE)"
+    try:
+        dev = detect_device(os.environ.get("FILMSCAN_SCANIMAGE", "scanimage"))
+    except ScanError as exc:
+        return f"not detected: {exc}"
+    return dev or "not found: switch the scanner on and upload the firmware, then Refresh"

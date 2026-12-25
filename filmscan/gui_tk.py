@@ -18,7 +18,7 @@ from PIL import Image, ImageTk
 
 from . import device
 from .guicommon import (CAL_INSERT_TEXT, CAL_REMOVE_TEXT, CAL_REMOVE_TITLE, FILMS,
-                        GUIDE, GUIDE_TITLE, scan_args)
+                        GUIDE, GUIDE_TITLE, find_scanner, scan_args)
 from .session import Session
 
 THUMB = 240
@@ -53,11 +53,17 @@ class App(ttk.Frame):
         self.tiff16 = tk.BooleanVar(value=False)
         self.autofocus = tk.BooleanVar(value=True)
         self.calib = tk.BooleanVar(value=True)
+        self.scanner = tk.StringVar(value="not checked yet")
         self.status = tk.StringVar(value="Ready.")
 
         f = ttk.LabelFrame(self, text="Settings", padding=6)
         f.pack(fill="x")
         r = 0
+        ttk.Label(f, text="Scanner").grid(row=r, column=0, sticky="w")
+        ttk.Label(f, textvariable=self.scanner).grid(row=r, column=1, columnspan=4, sticky="w")
+        self.btn_refresh = ttk.Button(f, text="Refresh", command=self._refresh_device)
+        self.btn_refresh.grid(row=r, column=5, sticky="w")
+        r += 1
         ttk.Label(f, text="Film").grid(row=r, column=0, sticky="w")
         ttk.Combobox(f, textvariable=self.film, values=list(FILMS), state="readonly",
                      width=16).grid(row=r, column=1, sticky="w")
@@ -161,6 +167,7 @@ class App(ttk.Frame):
         for w in (self.btn_scan, self.btn_load):
             w.configure(state="disabled" if busy else "normal")
         self.btn_cancel.configure(state="normal" if busy else "disabled")
+        self.btn_refresh.configure(state="disabled" if busy else "normal")
         for i in range(3):
             self.scanner_menu.entryconfigure(i, state="disabled" if busy else "normal")
         self.btn_save.configure(
@@ -326,10 +333,24 @@ class App(ttk.Frame):
 
         self._run(lambda: device.read_calibration(self._log, cancelled=self.cancel.is_set), done)
 
+    def _refresh_device(self, then: Callable[[], None] = lambda: None) -> None:
+        self.scanner.set("looking for the scanner …")
+        result: list[str] = []
+
+        def done() -> None:
+            self.scanner.set(result[0])
+            self._append(f"scanner: {result[0]}")
+            self.q.put(then)
+
+        self._run(lambda: result.append(find_scanner()), done)
+
     def startup_check(self) -> None:
         """Called once after the window is shown."""
-        if self.calib.get() and not self.calibrated and not self.busy:
-            self._calibration_flow(lambda: None)
+        def calibrate() -> None:
+            if self.calib.get() and not self.calibrated and not self.busy:
+                self._calibration_flow(lambda: None)
+
+        self._refresh_device(calibrate)
 
     def _close(self) -> None:
         self.session.close()

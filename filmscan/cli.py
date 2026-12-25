@@ -11,7 +11,7 @@ from pathlib import Path
 from . import __version__, device
 from .numbering import assign_numbers
 from .pipeline import DevelopOptions, develop_strip
-from .scan import ScanError, ScanSettings, build_command, scan_frame
+from .scan import ScanError, ScanSettings, build_command, detect_device, scan_frame
 
 
 def parse_frames(spec: str) -> list[int]:
@@ -74,7 +74,8 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--frames", default="6", type=parse_frames,
                    help="N, or a list like 1-4 or 2,3,6 (default 6)")
     g.add_argument("--device", default=os.environ.get("FILMSCAN_DEVICE"),
-                   help="SANE device name (default: $FILMSCAN_DEVICE, else scanimage's default)")
+                   help="SANE device name (default: $FILMSCAN_DEVICE, else detected "
+                        "with `scanimage -L`: the Minolta, else the first avision device)")
     g.add_argument("--resolution", type=int, default=2820)
     g.add_argument("--depth", choices=["auto", "16", "8"], default="auto",
                    help="auto: 16 bit, 8 bit if the backend refuses 16 (default)")
@@ -149,7 +150,17 @@ def run_scan(args: argparse.Namespace, rawdir: Path,
              log=lambda m: print(m, file=sys.stderr),
              cancelled=lambda: False,
              numbers: dict[int, int] | None = None) -> list[tuple[int, Path]]:
-    settings = ScanSettings(args.device, args.resolution, args.depth,
+    device = args.device
+    if device is None and not args.dry_run:
+        try:
+            device = detect_device(args.scanimage)
+        except ScanError as exc:
+            log(f"scanner detection failed: {exc}")
+        else:
+            log(f"scanner: {device}" if device else
+                "no avision scanner listed by scanimage -L: using scanimage's default "
+                "(is it switched on, and the firmware loaded?)")
+    settings = ScanSettings(device, args.resolution, args.depth,
                             not args.no_autofocus, args.timeout, args.scanimage)
     got: list[tuple[int, Path]] = []
     for n in args.frames:

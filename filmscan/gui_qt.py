@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 
 from . import device
 from .guicommon import (CAL_INSERT_TEXT, CAL_REMOVE_TEXT, CAL_REMOVE_TITLE, FILMS,
-                        GUIDE, GUIDE_TITLE, scan_args)
+                        GUIDE, GUIDE_TITLE, find_scanner, scan_args)
 from .session import Session
 
 THUMB = 150
@@ -109,7 +109,17 @@ class MainWindow(QMainWindow):
         self.calib_check = QCheckBox("Calibrate at start and before the first scan")
         self.calib_check.setChecked(True)
 
+        self.scanner_label = QLabel("not checked yet")
+        self.scanner_label.setWordWrap(True)
+        self.scanner_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.btn_refresh = QPushButton("Refresh")
+        self.btn_refresh.clicked.connect(self._refresh_device)
+        dev_row = QHBoxLayout()
+        dev_row.addWidget(self.scanner_label, 1)
+        dev_row.addWidget(self.btn_refresh)
+
         form = QFormLayout()
+        form.addRow("Scanner", dev_row)
         form.addRow("Film", self.film)
         form.addRow("Frames", self.frames)
         form.addRow("Output folder", out_row)
@@ -231,6 +241,7 @@ class MainWindow(QMainWindow):
             w.setEnabled(not busy)
         for a in self.scanner_actions:
             a.setEnabled(not busy)
+        self.btn_refresh.setEnabled(not busy)
         self.btn_cancel.setEnabled(busy)
         self.btn_save.setEnabled(not busy and bool(self.session.inputs))
         for b in self.rot_btns:
@@ -410,10 +421,24 @@ class MainWindow(QMainWindow):
 
         self._run(lambda: device.read_calibration(sig.emit, cancelled=self.cancel.is_set), done)
 
+    def _refresh_device(self, then: Callable[[], None] = lambda: None) -> None:
+        self.scanner_label.setText("looking for the scanner …")
+        result: list[str] = []
+
+        def done() -> None:
+            self.scanner_label.setText(result[0])
+            self._append(f"scanner: {result[0]}")
+            then()
+
+        self._run(lambda: result.append(find_scanner()), done)
+
     def startup_check(self) -> None:
         """Called once after the window is shown."""
-        if self.calib_check.isChecked() and not self.calibrated and not self.busy:
-            self._calibration_flow(lambda: None)
+        def calibrate() -> None:
+            if self.calib_check.isChecked() and not self.calibrated and not self.busy:
+                self._calibration_flow(lambda: None)
+
+        self._refresh_device(calibrate)
 
     def closeEvent(self, ev) -> None:  # noqa: N802
         self.session.close()

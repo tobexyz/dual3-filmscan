@@ -102,7 +102,11 @@ raw scans on the next rotate/save, without scanning again.
 ### Using a separately installed SANE
 
 `$FILMSCAN_SCANIMAGE` and `$FILMSCAN_DEVICE` set the defaults of `--scanimage`
-and `--device` (also for the GUI, which starts the same code). The environment
+and `--device`. Without a device, every scan runs `scanimage -L` and takes the
+Minolta (else the first `avision:` device), because the USB number changes
+after each power cycle; the GUI shows the detected device (*Refresh* looks
+again). The firmware and calibration helpers find the scanner by USB id and
+need no device name (also for the GUI, which starts the same code). The environment
 is passed on to `scanimage` (except `SANE_DEBUG_*`, so that errors stay readable; set `FILMSCAN_SANE_DEBUG=1` to keep them; the full output of a failed scan is in `~/.cache/filmscan/last-scan.log`), so `SANE_CONFIG_DIR` and `LD_LIBRARY_PATH` work as
 usual.
 

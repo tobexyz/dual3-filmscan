@@ -143,15 +143,19 @@ def test_qt_calibration_before_first_scan(qapp, monkeypatch):
 def test_qt_skip_and_disabled_calibration(qapp, monkeypatch):
     from filmscan.gui_qt import MainWindow
     order = []
+    import filmscan.gui_qt as g
+    monkeypatch.setattr(g, "find_scanner", lambda: "avision:libusb:001:031")
     w = MainWindow()
     monkeypatch.setattr(w, "_acquire", lambda: order.append("scan"))
     monkeypatch.setattr(w, "_ask_remove_holder", lambda: "skip")
     w.startup_check()
-    assert w.calibrated and order == []
+    pump(qapp, lambda: w.calibrated and not w.busy)
+    assert w.scanner_label.text() == "avision:libusb:001:031" and order == []
     w2 = MainWindow()
     monkeypatch.setattr(w2, "_acquire", lambda: order.append("scan2"))
     w2.calib_check.setChecked(False)
     w2.startup_check()
+    pump(qapp, lambda: not w2.busy and w2.scanner_label.text() != "looking for the scanner …")
     w2._scan()
     assert order == ["scan2"] and not w2.calibrated
     w.close(); w2.close()
