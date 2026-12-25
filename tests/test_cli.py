@@ -132,9 +132,12 @@ def test_scan_mode_with_fake_scanner(fake_scanimage, tmp_path, capsys):
 def test_scan_error_is_short_and_debug_env_is_dropped(fake_scanimage, tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("SANE_DEBUG_AVISION", "7")
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    cli.main(["scan", str(tmp_path / "o"), "--frames", "2", "--scanimage", str(fake_scanimage)])
+    cli.main(["scan", str(tmp_path / "o"), "--frames", "2", "--retries", "0",
+              "--scanimage", str(fake_scanimage)])
     err = capsys.readouterr().err
-    assert "debug line" not in err and "Error during device I/O" in err
+    assert err.count("debug line") <= 8 and "Error during device I/O" in err   # only the tail is shown
+    assert "scanimage exited with code 1" in err
+    assert "debug line 299" in (tmp_path / "cache" / "filmscan" / "last-scan.log").read_text()
     assert (tmp_path / "cache" / "filmscan" / "last-scan.log").is_file()
 
 
@@ -316,7 +319,7 @@ def test_backend_calibration_via_help(tmp_path):
     ok = _script(tmp_path, "ok", 'sys.stdout.write("usage")\n')
     lines = []
     backend_calibrate(str(ok), "avision:x", log=lines.append)
-    assert lines == [f"$ {ok} -d avision:x --help"]
+    assert lines[0] == f"$ {ok} -d avision:x --help" and "exited with code 0" in lines[1]
     held = _script(tmp_path, "held", """
         sys.stderr.write("dual3_calibrate: a film holder is inserted: calibration skipped\\n")
     """)
@@ -456,3 +459,25 @@ def test_busy_retry_does_not_ask_scanimage_L_again(tmp_path, monkeypatch, capsys
     """)
     assert cli.main(["scan", str(tmp_path / "o"), "--frames", "1", "--scanimage", str(sc)]) == 0
     assert Lcnt.read_text() == "x"            # once at the start, not after the busy errors
+
+
+def test_scan_runs_with_backend_debug_and_files_not_pipes(tmp_path, monkeypatch):
+    """The scan subprocess gets SANE_DEBUG_AVISION=5 (reader timestamps in the
+    log), and stdout/stderr are plain files like in `cmd > f 2> g`."""
+    from filmscan.scan import ScanSettings, scan_frame
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "c"))
+    sc = _script(tmp_path, "scanimage", """
+        import os
+        sys.stderr.write("dbg=" + os.environ.get("SANE_DEBUG_AVISION", "none") + "\\n")
+        import stat
+        sys.stderr.write("stdout_is_file=%s stderr_is_file=%s\\n" % (
+            stat.S_ISREG(os.fstat(1).st_mode), stat.S_ISREG(os.fstat(2).st_mode)))
+        sys.stdout.write("P5\\n1 1\\n255\\n\\x00")
+    """)
+    lines = []
+    scan_frame(ScanSettings(scanimage=str(sc)), 1, tmp_path / "o.pnm", lines.append)
+    assert "dbg=5" in lines and "stdout_is_file=True stderr_is_file=True" in lines
+    monkeypatch.setenv("FILMSCAN_SCAN_DEBUG", "0")
+    lines.clear()
+    scan_frame(ScanSettings(scanimage=str(sc)), 1, tmp_path / "o.pnm", lines.append)
+    assert "dbg=none" in lines

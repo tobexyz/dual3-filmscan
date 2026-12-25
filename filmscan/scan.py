@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import tempfile
 import threading
 import time
 from dataclasses import dataclass
@@ -79,52 +80,88 @@ class Result:
         self.returncode, self.stderr = returncode, stderr
 
 
+def scan_debug_level() -> str:
+    """SANE_DEBUG_AVISION for scan runs: the backend's reader timestamps in
+    last-scan.log show where a failing scan stopped. FILMSCAN_SCAN_DEBUG=0
+    turns it off."""
+    return os.environ.get("FILMSCAN_SCAN_DEBUG", "5")
+
+
 def run_streamed(cmd: list[str], stdout_path: Path | None, timeout: float,
                  log: Callable[[str], None] = lambda m: None,
-                 cancelled: Callable[[], bool] = lambda: False) -> Result:
-    """Run `cmd` with the stdout going to `stdout_path` (or discarded) and the
-    stderr streamed line by line into `log`, as it happens, so a hang can be
-    seen. The command line is logged first. The process is killed after
-    `timeout` seconds or when `cancelled()` turns true."""
+                 cancelled: Callable[[], bool] = lambda: False,
+                 extra_env: dict[str, str] | None = None) -> Result:
+    """Run `cmd` exactly like `cmd > stdout_path 2> stderr-file` in a shell:
+    stdout and stderr both go straight into files (no pipe whose reader could
+    stall the scan), stdin is closed. A thread follows the stderr file and
+    passes its lines to `log` as they appear, so a hang can be seen. The
+    command line is logged first. The process is killed after `timeout`
+    seconds or when `cancelled()` turns true."""
     log("$ " + " ".join(cmd))
     keep_debug = bool(os.environ.get("FILMSCAN_SANE_DEBUG"))
+    env = scan_env()
+    env.update(extra_env or {})
+    errpath = log_path().with_suffix(".stderr")
+    try:
+        errpath.parent.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        errpath = Path(tempfile.gettempdir()) / "filmscan-scan.stderr"
     lines: list[str] = []
+    reason = ""
+    started = time.monotonic()
     try:
         out = stdout_path.open("wb") if stdout_path else open(os.devnull, "wb")
-        with out:
-            # stdout goes straight to a file (never through a pipe we would have
-            # to read in time) and stdin is closed, like in a plain shell run
+        with out, errpath.open("wb") as err:
             proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out,
-                                    stderr=subprocess.PIPE, env=scan_env())
-            assert proc.stderr is not None
+                                    stderr=err, env=env)
+        done = threading.Event()
 
-            def pump() -> None:
-                for raw in proc.stderr:  # type: ignore[union-attr]
-                    ln = raw.decode(errors="replace").rstrip()
-                    lines.append(ln)
-                    if ln.strip() and (keep_debug or not _DEBUG_LINE.match(ln)):
-                        log(ln)
+        def follow() -> None:
+            buf = b""
+            with errpath.open("rb") as fh:
+                while True:
+                    chunk = fh.read(65536)
+                    if chunk:
+                        buf += chunk
+                        *complete, buf = buf.split(b"\n")
+                        for raw in complete:
+                            ln = raw.decode(errors="replace").rstrip()
+                            lines.append(ln)
+                            if ln.strip() and (keep_debug or not _DEBUG_LINE.match(ln)):
+                                log(ln)
+                    elif done.is_set():
+                        if buf:
+                            lines.append(buf.decode(errors="replace").rstrip())
+                            log(lines[-1])
+                        return
+                    else:
+                        time.sleep(0.1)
 
-            t = threading.Thread(target=pump, daemon=True)
-            t.start()
-            deadline = time.monotonic() + timeout
-            reason = ""
-            while proc.poll() is None:
-                if cancelled():
-                    reason = "cancelled"
-                elif time.monotonic() > deadline:
-                    reason = f"scanimage timed out after {timeout:.0f} s (killed)"
-                if reason:
-                    proc.kill()
-                    break
-                time.sleep(0.05)
-            proc.wait()
-            t.join(2)
+        t = threading.Thread(target=follow, daemon=True)
+        t.start()
+        deadline = started + timeout
+        while proc.poll() is None:
+            if cancelled():
+                reason = "cancelled"
+            elif time.monotonic() > deadline:
+                reason = f"scanimage timed out after {timeout:.0f} s (killed)"
+            if reason:
+                proc.kill()
+                break
+            time.sleep(0.05)
+        proc.wait()
+        done.set()
+        t.join(5)
     except FileNotFoundError as exc:
         raise ScanError(f"{cmd[0]!r} not found: install sane-utils and the "
                         "Dual III backend") from exc
+    log(f"scanimage exited with code {proc.returncode} after {time.monotonic() - started:.1f} s")
     if reason:
         raise ScanError(reason)
+    if proc.returncode != 0:   # the backend's last words, also the filtered debug lines
+        for ln in [x for x in lines if x.strip()][-8:]:
+            if _DEBUG_LINE.match(ln) and not keep_debug:
+                log("  " + ln)
     return Result(proc.returncode, "\n".join(lines))
 
 
@@ -136,7 +173,9 @@ def scan_frame(s: ScanSettings, frame: int, out: Path,
     last = ""
     for i, depth in enumerate(depths):
         cmd = build_command(s, frame, depth)
-        res = run_streamed(cmd, out, s.timeout, log, cancelled)
+        res = run_streamed(cmd, out, s.timeout, log, cancelled,
+                           {"SANE_DEBUG_AVISION": scan_debug_level()}
+                           if scan_debug_level() != "0" else None)
         err = res.stderr.strip()
         if res.returncode == 0 and out.exists() and out.stat().st_size > 0:
             return depth
