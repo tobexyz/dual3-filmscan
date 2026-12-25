@@ -50,7 +50,7 @@ class App(ttk.Frame):
         self.start = tk.StringVar(value="")
         self.overwrite = tk.BooleanVar(value=False)
         self.quality = tk.IntVar(value=95)
-        self.keep_raw = tk.BooleanVar(value=False)
+        self.keep_raw = tk.BooleanVar(value=True)
         self.tiff16 = tk.BooleanVar(value=False)
         self.autofocus = tk.BooleanVar(value=True)
         self.sixteen = tk.BooleanVar(value=False)
@@ -85,7 +85,7 @@ class App(ttk.Frame):
         ttk.Label(f, text="Prefix").grid(row=r, column=5, sticky="e")
         ttk.Entry(f, textvariable=self.name, width=10).grid(row=r, column=6)
         r += 1
-        ttk.Checkbutton(f, text="Keep raw scans", variable=self.keep_raw).grid(
+        ttk.Checkbutton(f, text="Keep raw scans (saved to <output>/raw right after each frame)", variable=self.keep_raw).grid(
             row=r, column=0, sticky="w")
         ttk.Checkbutton(f, text="Also 16 bit TIFF", variable=self.tiff16).grid(
             row=r, column=1, sticky="w")
@@ -234,9 +234,10 @@ class App(ttk.Frame):
 
     def _acquire(self) -> None:
         extra = self._extra_args()
+        out = Path(self.outdir.get()).expanduser()
 
         def work() -> None:
-            self.session.acquire(extra, self._log, self.cancel.is_set)
+            self.session.acquire(extra, self._log, self.cancel.is_set, out)
             self._log("developing preview…")
             self.session.preview(self._log)
 
@@ -262,7 +263,8 @@ class App(ttk.Frame):
                            command=lambda n=n, d=deg: self._rotate(n, d)).pack(side="left")
             ttk.Button(row, text="⇋", width=3,
                        command=lambda n=n: self._flip(n)).pack(side="left")
-        self._append(f"{len(self.session.previews)} frame(s) ready — rotate if needed, then save.")
+        self._append(f"{len(self.session.previews)} frame(s) ready. Raw scans are already in "
+                     f"{Path(self.outdir.get()) / 'raw'}; rotate/flip if needed, then press Save JPEGs.")
 
     def _rotate(self, frame: int, degrees: int) -> None:
         if self.busy:

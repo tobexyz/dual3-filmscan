@@ -34,13 +34,23 @@ class Session:
         self.flipped: set[int] = set()          # frames whose mirroring is toggled
         self.args = None
         self.previews: dict[int, Path] = {}
+        # set when the raw scans are written straight into the output folder
+        self.raw_outdir: Path | None = None
+        self.numbers: dict[int, int] | None = None   # frame -> output number
 
     # -- acquiring -------------------------------------------------------
     def acquire(self, extra: list[str], log: Log = lambda m: None,
-                cancelled: Callable[[], bool] = lambda: False) -> None:
-        """Scan (or, with --from-pnm in `extra`, load) the raw frames."""
+                cancelled: Callable[[], bool] = lambda: False,
+                outdir: Path | None = None) -> None:
+        """Scan (or, with --from-pnm in `extra`, load) the raw frames.
+
+        With `outdir`, every scanned frame is written to `outdir/raw/` right
+        away (<prefix>_<nn>.pnm), so nothing is lost if a later frame fails or
+        the program ends; the numbers are fixed now and reused by save()."""
         args = parse_scan_args(self._tmp / "unused", extra)
         self.args = args
+        self.raw_outdir = None
+        self.numbers = None
         self.rotation = {}
         self.flipped = set()
         self.previews = {}
@@ -50,10 +60,18 @@ class Session:
                 raise ValueError("not found: " + ", ".join(map(str, missing)))
             self.inputs = list(enumerate(args.from_pnm, start=1))
             return
-        rawdir = self._tmp / "raw"
-        shutil.rmtree(rawdir, ignore_errors=True)
-        rawdir.mkdir()
-        self.inputs = run_scan(args, rawdir, log, cancelled)
+        if outdir is not None:
+            outdir = Path(outdir).expanduser()
+            self.numbers = assign_numbers(args.frames, outdir, args.name, args.start,
+                                          args.overwrite)
+            rawdir = outdir / "raw"
+            rawdir.mkdir(parents=True, exist_ok=True)
+            self.raw_outdir = outdir
+        else:
+            rawdir = self._tmp / "raw"
+            shutil.rmtree(rawdir, ignore_errors=True)
+            rawdir.mkdir()
+        self.inputs = run_scan(args, rawdir, log, cancelled, self.numbers)
         if not self.inputs:
             raise ValueError("no frame could be scanned")
 
@@ -103,12 +121,27 @@ class Session:
              log: Log = lambda m: None) -> list[Path]:
         """Final develop with the chosen quality/TIFF/rotation into `outdir`."""
         prefix = name or self.args.name
-        numbers = assign_numbers([n for n, _ in self.inputs], outdir, prefix,
-                                 self.args.start, self.args.overwrite)
+        outdir = Path(outdir)
+        autosaved = (self.raw_outdir is not None and self.numbers is not None
+                     and outdir.resolve() == self.raw_outdir.resolve()
+                     and prefix == self.args.name)
+        if autosaved:   # numbers fixed at scan time, raws already in outdir/raw
+            numbers = {n: self.numbers[n] for n, _ in self.inputs}
+        else:
+            numbers = assign_numbers([n for n, _ in self.inputs], outdir, prefix,
+                                     self.args.start, self.args.overwrite)
         outdir.mkdir(parents=True, exist_ok=True)
         files = develop_strip(self.inputs, outdir, prefix,
                               self._options(None), log, numbers)
-        if self.args.keep_raw:
+        if autosaved:
+            if not self.args.keep_raw:      # raws were only a safety copy
+                for _, p in self.inputs:
+                    p.unlink(missing_ok=True)
+                try:
+                    (outdir / "raw").rmdir()
+                except OSError:
+                    pass
+        elif self.args.keep_raw:
             raw = outdir / "raw"
             raw.mkdir(exist_ok=True)
             for n, p in self.inputs:

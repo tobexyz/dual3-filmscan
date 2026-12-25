@@ -95,7 +95,7 @@ frame with the rotate buttons (the preview is re-developed), then **Save
 JPEGs**. Qt shows a large preview of the selected frame plus a thumbnail strip; both
 GUIs have the same features. The GUI calls the same code as the command line (`filmscan/session.py`
 on top of `cli.run_scan` and `pipeline.develop_strip`), so results are
-identical to `filmscan scan` with the same options. Cancel stops after the
+identical to `filmscan scan` with the same options. Every scanned frame is written to `<output folder>/raw/<prefix>_<nn>.pnm` right after it is scanned (so nothing is lost if a later frame fails or the program ends); the raw files are deleted again after **Save JPEGs** only when *Keep raw scans* is unticked. The JPEGs themselves are only written by **Save JPEGs**. Cancel stops after the
 current frame. Changing film type or quality after scanning re-develops the
 raw scans on the next rotate/save, without scanning again.
 

@@ -233,7 +233,7 @@ def run_scan(args: argparse.Namespace, rawdir: Path,
                         settings = dataclasses.replace(settings, device=dev)
         if depth is None:
             continue
-        log(f"frame {n}: ok ({depth} bit)")
+        log(f"frame {n}: ok ({depth} bit), raw scan: {out}")
         got.append((n, out))
     return got
 

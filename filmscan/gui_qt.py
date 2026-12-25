@@ -102,7 +102,8 @@ class MainWindow(QMainWindow):
         self.quality = QSpinBox()
         self.quality.setRange(1, 100)
         self.quality.setValue(95)
-        self.keep_raw = QCheckBox("Keep raw scans")
+        self.keep_raw = QCheckBox("Keep raw scans (always saved to <output>/raw right after each frame)")
+        self.keep_raw.setChecked(True)
         self.tiff16 = QCheckBox("Also write 16 bit TIFF")
         self.autofocus = QCheckBox("Autofocus")
         self.autofocus.setChecked(True)
@@ -301,10 +302,11 @@ class MainWindow(QMainWindow):
 
     def _acquire(self) -> None:
         extra = self._extra_args()
+        out = Path(self.outdir.text()).expanduser()
         sig = self.worker.log
 
         def work() -> None:
-            self.session.acquire(extra, sig.emit, self.cancel.is_set)
+            self.session.acquire(extra, sig.emit, self.cancel.is_set, out)
             sig.emit("developing preview…")
             self.session.preview(sig.emit)
 
@@ -337,7 +339,8 @@ class MainWindow(QMainWindow):
         self.thumbs.blockSignals(False)
         if self.thumbs.count():
             self.thumbs.setCurrentRow(min(keep, self.thumbs.count() - 1))
-        self._append(f"{len(self.pixmaps)} frame(s) ready — rotate if needed, then save.")
+        self._append(f"{len(self.pixmaps)} frame(s) ready. Raw scans are already in "
+                     f"{Path(self.outdir.text()) / 'raw'}; rotate/flip if needed, then press Save JPEGs.")
         self._set_busy(False)
 
     def _current_frame(self) -> int | None:
