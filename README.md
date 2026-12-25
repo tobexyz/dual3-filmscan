@@ -111,6 +111,14 @@ the holder; `--settle S` sets the wait). The GUI does it at start and before the
 first scan (checkbox *Calibrate at start and before the first scan*, on by
 default). Do it once per power-on, not for every strip.
 
+The Dual III falls asleep after about 40-60 s without commands and then needs a
+minute to answer again, or does not answer at all. Whenever filmscan idles
+(waiting for you to insert the holder, the settle time, the pause between
+frames, retry waits, developing a preview, and in the GUI the time between the
+calibration and the start of the scan, at most 10 minutes) it runs
+`scanimage -d DEV --help` every 15 s in the background (output discarded). It
+stops before a scan starts and never runs at the same time as a scan.
+
 ### Using a separately installed SANE
 
 `$FILMSCAN_SCANIMAGE` and `$FILMSCAN_DEVICE` set the defaults of `--scanimage`

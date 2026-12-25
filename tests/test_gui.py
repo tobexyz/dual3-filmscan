@@ -13,6 +13,8 @@ def root():
         pytest.skip("no display (run with xvfb-run)")
     yield r
     r.destroy()
+    import gc
+    gc.collect()   # free Tk variables here: a collection in a worker thread stalls for 30 s
 
 
 def _pump(app, root, until, steps=300):
