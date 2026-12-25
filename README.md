@@ -103,7 +103,7 @@ raw scans on the next rotate/save, without scanning again.
 
 `$FILMSCAN_SCANIMAGE` and `$FILMSCAN_DEVICE` set the defaults of `--scanimage`
 and `--device` (also for the GUI, which starts the same code). The environment
-is passed on to `scanimage`, so `SANE_CONFIG_DIR` and `LD_LIBRARY_PATH` work as
+is passed on to `scanimage` (except `SANE_DEBUG_*`, so that errors stay readable; set `FILMSCAN_SANE_DEBUG=1` to keep them; the full output of a failed scan is in `~/.cache/filmscan/last-scan.log`), so `SANE_CONFIG_DIR` and `LD_LIBRARY_PATH` work as
 usual.
 
 ## Scanner maintenance: firmware and calibration data
@@ -142,8 +142,10 @@ GUIs were only exercised with raw PNM files, headless: Qt with
 `QT_QPA_PLATFORM=offscreen`, Tk under a virtual X server):
 
 * `scanimage` option names and values (`--frame` is assumed to count from 1,
-  `--autofocus=yes`, `--depth 16`), whether the backend accepts 16 bit at
-  2820 dpi (`--depth auto` falls back to 8 bit if the error mentions depth),
+  `--autofocus=yes`; the bit depth is chosen with `--mode`: `16bit Color`, or
+  `Color` for 8 bit, since the backend has no `--depth`), whether the backend
+  accepts 16 bit at 2820 dpi (`--depth auto` falls back to the 8 bit mode if the
+  error mentions the mode),
   the time and timeout per frame (default 900 s), and behaviour after the last
   frame.
 * The film base estimate on real film (see `docs/pipeline.md`): it assumes the

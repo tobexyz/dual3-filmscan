@@ -58,7 +58,7 @@ def test_parse_frames():
 def test_build_command():
     cmd = build_command(ScanSettings(device="avision:libusb:001:004"), 3, 16)
     assert cmd == ["scanimage", "-d", "avision:libusb:001:004", "--format=pnm",
-                   "--mode", "Color", "--depth", "16", "--resolution", "2820",
+                   "--mode", "16bit Color", "--resolution", "2820",
                    "--frame", "3", "--autofocus=yes"]
     assert "--autofocus=yes" not in build_command(ScanSettings(autofocus=False), 1, 8)
 
@@ -69,19 +69,41 @@ def test_dry_run_prints_commands(capsys, tmp_path):
     assert out.count("scanimage") == 2 and "--frame 2" in out
 
 
+FAKE_OPTIONS = textwrap.dedent("""\
+    # A scanimage that knows exactly the option set of the avision Dual III
+    # backend (no --depth!) and prints backend debug noise when asked to.
+    import os, sys
+    a = sys.argv[1:]
+    modes = ["Color", "16bit Color"]
+    i = 0
+    seen = {}
+    while i < len(a):
+        o = a[i]
+        if o == "-d":
+            seen["device"] = a[i + 1]; i += 2
+        elif o == "--format=pnm" or o == "--autofocus=yes":
+            seen[o] = True; i += 1
+        elif o in ("--mode", "--resolution", "--frame", "--focus", "-l", "-t", "-x", "-y"):
+            seen[o] = a[i + 1]; i += 2
+        else:
+            sys.stderr.write("%s: unrecognized option '%s'\\n" % (sys.argv[0], o)); sys.exit(1)
+    if os.environ.get("SANE_DEBUG_AVISION"):
+        for n in range(300):
+            sys.stderr.write("[15:14:35.568784] [avision] debug line %d\\n" % n)
+    if seen.get("--mode") not in modes:
+        sys.stderr.write("scanimage: unknown value '%s' for --mode\\n" % seen.get("--mode")); sys.exit(1)
+    """)
+
+
 @pytest.fixture
 def fake_scanimage(tmp_path):
-    """A scanimage stand-in: refuses 16 bit, fails frame 2, else writes a PNM."""
+    """A strict scanimage stand-in: unknown options are an error; frame 2
+    fails; otherwise it writes a PNM (8 bit for Color, 16 bit otherwise)."""
     neg = tmp_path / "frame.pnm"
     write_pnm(neg, (scene_to_negative(make_scene()) * 255).astype(np.uint8)[:, :, :])
     script = tmp_path / "scanimage"
-    script.write_text(textwrap.dedent(f"""\
-        #!{sys.executable}
-        import sys
-        a = sys.argv[1:]
-        if "16" in a[a.index("--depth") + 1:a.index("--depth") + 2]:
-            sys.stderr.write("scanimage: depth: Invalid argument\\n"); sys.exit(1)
-        if a[a.index("--frame") + 1] == "2":
+    script.write_text(f"#!{sys.executable}\n" + FAKE_OPTIONS + textwrap.dedent(f"""\
+        if seen["--frame"] == "2":
             sys.stderr.write("scanimage: Error during device I/O\\n"); sys.exit(1)
         sys.stdout.buffer.write(open({str(neg)!r}, "rb").read())
         """))
@@ -97,7 +119,35 @@ def test_scan_mode_with_fake_scanner(fake_scanimage, tmp_path, capsys):
     assert sorted(p.name for p in out.glob("*.jpg")) == ["strip_01.jpg", "strip_03.jpg"]
     assert sorted(p.name for p in (out / "raw").glob("*.pnm")) == ["strip_01.pnm", "strip_03.pnm"]
     err = capsys.readouterr().err
-    assert "frame 2: FAILED" in err and "8 bit" in err   # 16 bit refused -> 8 bit
+    assert "frame 2: FAILED" in err and "Error during device I/O" in err
+    assert "unrecognized option" not in err
+
+
+def test_scan_error_is_short_and_debug_env_is_dropped(fake_scanimage, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("SANE_DEBUG_AVISION", "7")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    cli.main(["scan", str(tmp_path / "o"), "--frames", "2", "--scanimage", str(fake_scanimage)])
+    err = capsys.readouterr().err
+    assert "debug line" not in err and "Error during device I/O" in err
+    assert (tmp_path / "cache" / "filmscan" / "last-scan.log").is_file()
+
+
+def test_last_error_skips_debug_lines():
+    from filmscan.scan import last_error
+    text = "[15:14:35.5] [avision] x\nscanimage: unrecognized option '--depth'\n[15:14:36.1] [avision] y\n"
+    assert last_error(text) == "scanimage: unrecognized option '--depth'"
+
+
+def test_depth_falls_back_to_8bit_mode(tmp_path):
+    from filmscan.scan import ScanError, ScanSettings, scan_frame
+    only8 = tmp_path / "scanimage"
+    only8.write_text(f"#!{sys.executable}\n" + FAKE_OPTIONS.replace(
+        'modes = ["Color", "16bit Color"]', 'modes = ["Color"]') + 'sys.stdout.write("P5\\n1 1\\n255\\n\\x00")\n')
+    only8.chmod(only8.stat().st_mode | stat.S_IEXEC)
+    out = tmp_path / "f.pnm"
+    assert scan_frame(ScanSettings(scanimage=str(only8)), 1, out) == 8
+    with pytest.raises(ScanError, match="unknown value"):
+        scan_frame(ScanSettings(scanimage=str(only8), depth="16"), 1, out)
 
 
 def test_scan_without_scanimage(tmp_path):
