@@ -83,7 +83,7 @@ class Session:
             self.inputs.append((n, path))
             if self.raw_outdir is not None and self.numbers is not None:
                 try:    # progressive result: JPEG right away (Save re-develops the strip)
-                    write_quick(self._options(None, tiff16=False), n, path,
+                    write_quick(self._options(None), n, path,
                                 self.raw_outdir, args.name, self.numbers, log)
                 except Exception as exc:
                     log(f"frame {n}: JPEG failed: {exc}")

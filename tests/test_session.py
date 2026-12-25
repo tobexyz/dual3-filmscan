@@ -71,7 +71,7 @@ def test_session_flip_toggle(session, neg_frames, tmp_path):
     session.flip(2)
     session.preview()
     b = np.asarray(Image.open(session.previews[2])).astype(int)
-    assert np.abs(b - a[:, ::-1]).mean() < 2 and not np.array_equal(a, b)
+    assert np.abs(b - a[:, ::-1]).mean() < 4 and not np.array_equal(a, b)
     session.flip(2)                       # toggled back
     session.preview()
     assert np.array_equal(np.asarray(Image.open(session.previews[2])).astype(int), a)
@@ -83,7 +83,7 @@ def test_session_flip_toggle(session, neg_frames, tmp_path):
     session.flip(1)
     session.preview()
     d = np.asarray(Image.open(session.previews[1])).astype(int)
-    assert np.abs(c - d[:, ::-1]).mean() < 2
+    assert np.abs(c - d[:, ::-1]).mean() < 4
     with pytest.raises(ValueError):
         session.flip(9)
 

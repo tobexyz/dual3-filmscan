@@ -150,9 +150,15 @@ def build_parser() -> argparse.ArgumentParser:
                    help="film base as raw 16 bit values instead of estimating it "
                         "(negatives only)")
     d.add_argument("--base-percentile", type=float, default=99.0)
-    d.add_argument("--levels", choices=["strip", "frame"], default="strip",
-                   help="black/white levels from the whole strip (consistent "
-                        "colours, default) or per frame")
+    d.add_argument("--levels", choices=["strip", "frame"], default="frame",
+                   help="black/white levels and film base per frame (default; every frame "
+                        "is finished right after its scan) or from the whole strip "
+                        "(consistent colours, developed at the end)")
+    d.add_argument("--headroom", type=float, default=0.10, metavar="F",
+                   help="extra range above the white level so highlights are not "
+                        "blown out (default 0.10; 0 = old behaviour)")
+    d.add_argument("--exposure", type=float, default=0.0, metavar="EV",
+                   help="brightness correction in stops, e.g. -0.5 (default 0)")
     d.add_argument("--black-percentile", type=float, default=0.5)
     d.add_argument("--white-percentile", type=float, default=99.5)
     d.add_argument("--target-mid", type=float, default=0.45,
@@ -311,11 +317,13 @@ def start_sequence(args: argparse.Namespace, log, ask=None) -> None:
 
 
 def write_quick(opt: DevelopOptions, n: int, path: Path, outdir: Path, prefix: str,
-                numbers: dict[int, int], log) -> None:
+                numbers: dict[int, int], log) -> list[Path]:
     """Develop one frame right after it was scanned (levels from that frame alone).
-    The final strip-consistent develop overwrites the file at the end."""
-    q = dataclasses.replace(opt, levels_scope="frame", tiff16=False)
-    develop_strip([(n, path)], outdir, prefix, q, log, {n: numbers[n]})
+    With --levels strip this is only a quick version that the strip develop at the
+    end overwrites; with --levels frame (default) it is the final result."""
+    final = opt.levels_scope == "frame"
+    q = dataclasses.replace(opt, levels_scope="frame", tiff16=opt.tiff16 and final)
+    return develop_strip([(n, path)], outdir, prefix, q, log, {n: numbers[n]})
 
 
 def develop_options(args: argparse.Namespace) -> DevelopOptions:
@@ -325,7 +333,7 @@ def develop_options(args: argparse.Namespace) -> DevelopOptions:
         flip=args.flip, frame_flip={n: not args.flip for n in args.flip_frame},
         base=args.base, base_pct=args.base_percentile, levels_scope=args.levels,
         low_pct=args.black_percentile, high_pct=args.white_percentile,
-        target_mid=args.target_mid, auto_tone=(False if args.no_auto_tone else True if args.auto_tone else None),
+        target_mid=args.target_mid, headroom=args.headroom, exposure=args.exposure, auto_tone=(False if args.no_auto_tone else True if args.auto_tone else None),
         film=args.film,
         quality=args.quality, tiff16=args.tiff16, dpi=args.resolution)
 
@@ -373,9 +381,12 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 tmp = tempfile.mkdtemp(prefix="filmscan-")
                 rawdir = Path(tmp)
+            written: list[Path] = []
+
             def quick(n: int, path: Path) -> None:
                 try:    # progressive result: JPEG right after each frame
-                    write_quick(opt, n, path, args.outdir, args.name, numbers, log)
+                    written.extend(write_quick(opt, n, path, args.outdir, args.name,
+                                               numbers, log))
                 except Exception as exc:
                     log(f"frame {n}: JPEG failed: {exc}")
             inputs = run_scan(args, rawdir, log, numbers=numbers, on_frame=quick)
@@ -384,7 +395,10 @@ def main(argv: list[str] | None = None) -> int:
             if not inputs:
                 log("error: no frame could be scanned")
                 return 1
-        files = develop_strip(inputs, args.outdir, args.name, opt, log, numbers)
+        if args.from_pnm or opt.levels_scope == "strip":
+            files = develop_strip(inputs, args.outdir, args.name, opt, log, numbers)
+        else:       # every frame was finished right after its scan
+            files = written
     except (ValueError, OSError, ScanError) as exc:
         log(f"error: {exc}")
         return 1

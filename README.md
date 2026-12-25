@@ -198,6 +198,6 @@ scanner firmware (`DS_Dual3.BIN`), USB captures or personal scans.
 
 All frames are mirrored left-right by default (the holder lies emulsion side down on this scanner); use `--no-flip`, or untick "Mirror all frames" in the GUIs, to turn that off. `--flip-frame N` toggles one frame, the GUI has a per-frame flip button.
 
-Every frame is developed to a JPEG right after it was scanned (levels from that frame alone), so results appear while the strip is still scanning. When the strip is finished, the JPEGs are re-developed with strip-consistent film base and levels and overwrite the quick ones.
+Every frame is developed completely (JPEG, optional 16 bit TIFF) right after it was scanned, with film base and levels taken from that frame alone; the outer 8 % of the frame (rebate, holder edge) is ignored for the statistics. There is no second pass at the end. `--levels strip` restores the old behaviour (one strip-wide base and levels, developed at the end). `--headroom` (default 0.10) keeps highlights below white, `--exposure EV` shifts the brightness.
 
 With `--autofocus` the focus is searched only on the first scanned frame. The value the backend reports (`dual3_autofocus: ... focus F`, needs the default scan debug output) is passed as `--focus F` to the remaining frames. `--autofocus-each-frame` (GUI: "Autofocus every frame") focuses every frame instead.

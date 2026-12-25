@@ -24,7 +24,10 @@ class DevelopOptions:
     frame_flip: dict[int, bool] = field(default_factory=dict)  # per frame, overrides flip
     base: tuple[float, float, float] | None = None  # raw 16-bit values
     base_pct: float = 99.0
-    levels_scope: str = "strip"                  # "strip" or "frame"
+    levels_scope: str = "frame"                  # "frame" (default) or "strip"
+    headroom: float = 0.10                       # extra range above the white level (no clipping)
+    exposure: float = 0.0                        # EV, applied last
+    margin: float = 0.08                         # border ignored for the statistics
     low_pct: float = 0.5
     high_pct: float = 99.5
     target_mid: float = 0.45
@@ -91,32 +94,50 @@ def develop_strip(inputs: list[tuple[int, Path]], outdir: Path, prefix: str,
     small = []
     for _, p in inputs:
         img = load_rotated(p)
-        small.append(img[::SUBSAMPLE, ::SUBSAMPLE].copy())
-    base = None
-    if opt.film != "slide":
+        s = img[::SUBSAMPLE, ::SUBSAMPLE]
+        # the frame border (film rebate, holder edge) must not decide the levels
+        my, mx = int(s.shape[0] * opt.margin), int(s.shape[1] * opt.margin)
+        small.append(s[my:s.shape[0] - my, mx:s.shape[1] - mx].copy())
+
+    def find_base(group):
+        if opt.film == "slide":
+            return None
         if opt.base is not None:
-            base = np.asarray(opt.base, dtype=np.float32) / 65535.0
-        else:
-            base = imaging.estimate_film_base(small, opt.base_pct, stride=1)
-        log("film base (0..1): " + " ".join(f"{b:.4f}" for b in base))
+            return np.asarray(opt.base, dtype=np.float32) / 65535.0
+        return imaging.estimate_film_base(group, opt.base_pct, stride=1)
 
-    levels = None
+    def find_levels(group, base):
+        lv = imaging.stats_levels([imaging.signal(s, opt.film, base) for s in group],
+                                  opt.film, opt.low_pct, opt.high_pct, stride=1)
+        # headroom: keep the brightest highlights below white instead of clipping them
+        return imaging.Levels(lv.lo, lv.hi + opt.headroom * (lv.hi - lv.lo))
+
+    params_for: list[imaging.DevelopParams] = []
     if opt.levels_scope == "strip":
-        levels = imaging.stats_levels(
-            [imaging.signal(s, opt.film, base) for s in small], opt.film,
-            opt.low_pct, opt.high_pct, stride=1)
-        log("levels lo: " + " ".join(f"{v:.3f}" for v in levels.lo)
-            + "  hi: " + " ".join(f"{v:.3f}" for v in levels.hi))
+        sbase = find_base(small)
+        slevels = find_levels(small, sbase)
+        if sbase is not None:
+            log("film base (0..1): " + " ".join(f"{b:.4f}" for b in sbase))
+        log("levels lo: " + " ".join(f"{v:.3f}" for v in slevels.lo)
+            + "  hi: " + " ".join(f"{v:.3f}" for v in slevels.hi))
+    for i in range(len(inputs)):
+        if opt.levels_scope == "strip":
+            b, lv = sbase, slevels
+        else:
+            b = find_base([small[i]])
+            lv = find_levels([small[i]], b)
+            log(f"frame {inputs[i][0]}: film base "
+                + (" ".join(f"{v:.3f}" for v in b) if b is not None else "-")
+                + "  levels hi: " + " ".join(f"{v:.3f}" for v in lv.hi))
+        params_for.append(imaging.DevelopParams(
+            film=opt.film, base=b, levels=lv, low_pct=opt.low_pct,
+            high_pct=opt.high_pct, target_mid=opt.target_mid,
+            auto_tone=opt.auto_tone))
     del small
-
-    params = imaging.DevelopParams(
-        film=opt.film, base=base, levels=levels, low_pct=opt.low_pct,
-        high_pct=opt.high_pct, target_mid=opt.target_mid,
-        auto_tone=opt.auto_tone)
 
     # pass 2: develop each frame
     written = []
-    for n, p in inputs:
+    for (n, p), params in zip(inputs, params_for):
         img = load_rotated(p)
         turns = frame_turns(n, opt)
         if turns:
@@ -125,6 +146,8 @@ def develop_strip(inputs: list[tuple[int, Path]], outdir: Path, prefix: str,
             img = np.ascontiguousarray(img[:, ::-1])
         num = (numbers or {}).get(n, n)
         x = imaging.develop_float(img, params)
+        if opt.exposure:
+            x = np.clip(x * (2.0 ** opt.exposure), 0.0, 1.0)
         rgb = imaging.to_uint8(x)
         grey = opt.film == "bw-neg"
         if opt.tiff16:

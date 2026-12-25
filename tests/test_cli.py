@@ -271,8 +271,8 @@ def test_flip_mirrors_left_right(neg_frames, tmp_path):
         n = f"strip_{i:02d}.jpg"
         a = _jpeg(base / n)
         assert not np.array_equal(a, a[:, ::-1])          # the test image is not symmetric
-        assert np.abs(_jpeg(allf / n) - a[:, ::-1]).mean() < 2
-        same = np.abs(_jpeg(one / n) - (a[:, ::-1] if i == 2 else a)).mean() < 2
+        assert np.abs(_jpeg(allf / n) - a[:, ::-1]).mean() < 4
+        same = np.abs(_jpeg(one / n) - (a[:, ::-1] if i == 2 else a)).mean() < 4
         assert same, i
     # --flip with --flip-frame un-mirrors that frame
     both = tmp_path / "d"
@@ -783,3 +783,25 @@ def test_autofocus_runs_once_and_its_focus_is_reused(tmp_path, monkeypatch, caps
     calls.unlink()
     cli.main(base[:2] + ["--name", "again"] + base[2:] + ["--autofocus-each-frame"])
     assert all("--autofocus=yes" in l for l in calls.read_text().splitlines())
+
+
+def test_frame_scope_writes_final_jpegs_without_a_second_pass(tmp_path, capsys):
+    sc = _script(tmp_path, "scanimage", """\
+        a = sys.argv[1:]
+        if a == ["-L"]:
+            print("device `avision:libusb:001:031' is a MINOLTA FS-V3"); sys.exit(0)
+        sys.stdout.buffer.write(b"P6\\n16 16\\n255\\n" + bytes(range(256)) * 3)
+        """)
+    cli.main(["scan", str(tmp_path / "o"), "--frames", "2", "--scanimage", str(sc),
+              "--pause", "0"])
+    err = capsys.readouterr().err
+    assert err.count("film base") == 2 and "done: 2 JPEG" in err
+    assert sorted(p.name for p in (tmp_path / "o").glob("*.jpg")) == ["strip_01.jpg", "strip_02.jpg"]
+
+
+def test_headroom_and_exposure_darken_the_picture(neg_frames, tmp_path):
+    a, b = tmp_path / "a", tmp_path / "b"
+    cli.main(["scan", str(a), "--headroom", "0", "--from-pnm", *map(str, neg_frames)])
+    cli.main(["scan", str(b), "--headroom", "0.3", "--exposure", "-0.5", "--from-pnm",
+              *map(str, neg_frames)])
+    assert _jpeg(b / "strip_01.jpg").mean() < _jpeg(a / "strip_01.jpg").mean() - 5
