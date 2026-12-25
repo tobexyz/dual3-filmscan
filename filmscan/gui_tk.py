@@ -54,6 +54,7 @@ class App(ttk.Frame):
         self.keep_raw = tk.BooleanVar(value=True)
         self.tiff16 = tk.BooleanVar(value=False)
         self.autofocus = tk.BooleanVar(value=False)
+        self.autofocus_each = tk.BooleanVar(value=False)
         self.sixteen = tk.BooleanVar(value=False)
         self.focus = tk.StringVar(value="")
         self.resolution = tk.StringVar(value="2820")
@@ -108,6 +109,8 @@ class App(ttk.Frame):
         r += 1
         ttk.Checkbutton(f, text="Mirror all frames horizontally (default for this scanner)", variable=self.flip).grid(
             row=r, column=3, columnspan=3, sticky="w")
+        ttk.Checkbutton(f, text="Autofocus every frame", variable=self.autofocus_each).grid(
+            row=r, column=6, sticky="w")
         ttk.Checkbutton(f, text="Calibrate at start and before the first scan",
                         variable=self.calib).grid(row=r, column=0, columnspan=3, sticky="w")
 
@@ -215,7 +218,7 @@ class App(ttk.Frame):
         return scan_args(self.film.get(), self.frames.get(), self.quality.get(),
                          self.name.get(), self.start.get(), self.overwrite.get(),
                          self.keep_raw.get(), self.tiff16.get(),
-                         self.autofocus.get(), self.pnm_files, self.flip.get(),
+                         self.autofocus.get(), self.autofocus_each.get(), self.pnm_files, self.flip.get(),
                          self.sixteen.get(), self.focus.get(), self.resolution.get())
 
     # -- actions ---------------------------------------------------------

@@ -108,6 +108,7 @@ class MainWindow(QMainWindow):
         self.keep_raw.setChecked(True)
         self.tiff16 = QCheckBox("Also write 16 bit TIFF")
         self.autofocus = QCheckBox("Autofocus")
+        self.autofocus_each = QCheckBox("Autofocus every frame (default: once, on frame 1)")
         self.sixteen = QCheckBox("16 bit scan (experimental)")
         self.sixteen.setToolTip("Scan with --mode '16bit Color' (16 bit per channel). "
                                 "Also ticks the 16 bit TIFF output.")
@@ -143,6 +144,7 @@ class MainWindow(QMainWindow):
         form.addRow("Resolution (dpi)", self.resolution)
         form.addRow("Focus", self.focus)
         form.addRow(self.autofocus)
+        form.addRow(self.autofocus_each)
         form.addRow(self.sixteen)
         form.addRow(self.overwrite)
         form.addRow(self.flip_check)
@@ -287,6 +289,7 @@ class MainWindow(QMainWindow):
                          self.quality.value(), self.prefix.text(), self.start.text(),
                          self.overwrite.isChecked(), self.keep_raw.isChecked(),
                          self.tiff16.isChecked(), self.autofocus.isChecked(),
+                         self.autofocus_each.isChecked(),
                          self.pnm_files, self.flip_check.isChecked(),
                          self.sixteen.isChecked(), self.focus.text(), self.resolution.text())
 

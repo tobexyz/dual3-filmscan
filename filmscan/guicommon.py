@@ -9,6 +9,7 @@ FILMS = {"Colour negative": "color-neg", "B&W negative": "bw-neg", "Slide": "sli
 def scan_args(film_label: str, frames: str, quality: int, name: str,
               start: str = "", overwrite: bool = False, keep_raw: bool = False,
               tiff16: bool = False, autofocus: bool = False,
+              autofocus_each: bool = False,
               pnm_files: list[str] | None = None, flip: bool = True,
               sixteen_bit: bool = False, focus: str = "",
               resolution: str = "") -> list[str]:
@@ -26,6 +27,8 @@ def scan_args(film_label: str, frames: str, quality: int, name: str,
         a.append("--tiff16")
     if autofocus:
         a.append("--autofocus")
+        if autofocus_each:
+            a.append("--autofocus-each-frame")
     if focus.strip():
         a += ["--focus", focus.strip()]
     if resolution.strip():

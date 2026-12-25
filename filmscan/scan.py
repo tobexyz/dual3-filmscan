@@ -200,9 +200,19 @@ def run_streamed(cmd: list[str], stdout_path: Path | None, timeout: float,
     return Result(proc.returncode, "\n".join(lines))
 
 
+AUTOFOCUS_RESULT = re.compile(r"dual3_autofocus: sharpest line \d+, focus (-?\d+)")
+
+
+def autofocus_result(stderr: str) -> int | None:
+    """The focus value the backend's autofocus chose (from its debug output)."""
+    m = AUTOFOCUS_RESULT.findall(stderr)
+    return int(m[-1]) if m else None
+
+
 def scan_frame(s: ScanSettings, frame: int, out: Path,
                log: Callable[[str], None] = lambda m: None,
-               cancelled: Callable[[], bool] = lambda: False) -> int:
+               cancelled: Callable[[], bool] = lambda: False,
+               info: dict | None = None) -> int:
     """Scan one frame into `out` (PNM). Returns the depth that was used."""
     depths = [16, 8] if s.depth == "auto" else [int(s.depth)]
     last = ""
@@ -213,6 +223,8 @@ def scan_frame(s: ScanSettings, frame: int, out: Path,
                            if scan_debug_level() != "0" else None)
         err = res.stderr.strip()
         if res.returncode == 0 and out.exists() and out.stat().st_size > 0:
+            if info is not None and s.autofocus:
+                info["focus"] = autofocus_result(res.stderr)
             return depth
         last = last_error(err) or f"scanimage exit code {res.returncode}"
         if re.search(r"scanner not responding", err, re.I):   # the backend says so itself

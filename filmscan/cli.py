@@ -98,6 +98,9 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--autofocus", action=argparse.BooleanOptionalAction, default=False,
                    help="pass --autofocus=yes to the backend (default off: the plain "
                         "command line sequence --mode/--resolution/--frame is the proven one)")
+    g.add_argument("--autofocus-each-frame", action="store_true",
+                   help="run the autofocus for every frame (default: once, on the first "
+                        "scanned frame; the value it found is then reused as --focus)")
     g.add_argument("--focus", type=int, metavar="N",
                    help="manual focus value (--focus N of the backend)")
     g.add_argument("--pause", type=float, default=10.0, metavar="S",
@@ -233,7 +236,14 @@ def run_scan(args: argparse.Namespace, rawdir: Path,
         redetected = False
         while True:
             try:
-                depth = scan_frame(settings, n, out, log, cancelled)
+                info: dict = {}
+                depth = scan_frame(settings, n, out, log, cancelled, info)
+                if (settings.autofocus and not args.autofocus_each_frame
+                        and info.get("focus") is not None):
+                    log(f"autofocus chose focus {info['focus']}: reusing it for the "
+                        "remaining frames (--autofocus-each-frame to focus every frame)")
+                    settings = dataclasses.replace(settings, autofocus=False,
+                                                   focus=info["focus"])
                 break
             except ScanError as exc:
                 msg = str(exc)

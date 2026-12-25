@@ -761,3 +761,25 @@ def test_activity_log_shows_that_runs_never_overlap(tmp_path, monkeypatch):
             open_runs -= 1
         assert 0 <= open_runs <= 1, line
     assert open_runs == 0
+
+
+def test_autofocus_runs_once_and_its_focus_is_reused(tmp_path, monkeypatch, capsys):
+    calls = tmp_path / "calls"
+    sc = _script(tmp_path, "scanimage", f"""\
+        a = sys.argv[1:]
+        if a == ["-L"]:
+            print("device `avision:libusb:001:031' is a MINOLTA FS-V3"); sys.exit(0)
+        open({str(calls)!r}, "a").write(" ".join(a) + "\\n")
+        if "--autofocus=yes" in a:
+            sys.stderr.write("[20:00:00.1] [avision] dual3_autofocus: sharpest line 5, focus -24 (x)\\n")
+        sys.stdout.buffer.write(b"P6\\n2 2\\n255\\n" + bytes(12))
+        """)
+    base = ["scan", str(tmp_path / "o"), "--frames", "3", "--scanimage", str(sc),
+            "--autofocus", "--pause", "0", "--keep-raw"]
+    cli.main(base)
+    lines = calls.read_text().splitlines()
+    assert "--autofocus=yes" in lines[0] and "--focus" not in lines[0]
+    assert all("--autofocus" not in l and "--focus -24" in l for l in lines[1:])
+    calls.unlink()
+    cli.main(base[:2] + ["--name", "again"] + base[2:] + ["--autofocus-each-frame"])
+    assert all("--autofocus=yes" in l for l in calls.read_text().splitlines())
