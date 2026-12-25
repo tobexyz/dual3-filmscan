@@ -58,8 +58,7 @@ def test_parse_frames():
 def test_build_command():
     cmd = build_command(ScanSettings(device="avision:libusb:001:004"), 3, 8)
     assert cmd == ["scanimage", "-d", "avision:libusb:001:004", "--format=pnm",
-                   "--mode", "Color", "--resolution", "2820", "--frame", "3",
-                   "--autofocus=yes"]
+                   "--mode", "Color", "--resolution", "2820", "--frame", "3"]
     cmd = build_command(ScanSettings(autofocus=True, focus=-24), 1, 16)
     assert "--autofocus=yes" in cmd
     assert cmd[cmd.index("--focus") + 1] == "-24" and "16bit Color" in cmd
@@ -328,23 +327,24 @@ def test_backend_calibration_via_help(tmp_path):
         backend_calibrate(str(bad), None)
 
 
-def test_defaults_are_8bit_with_autofocus(tmp_path, capsys):
+def test_defaults_are_the_plain_command_line(tmp_path, capsys):
     cli.main(["scan", str(tmp_path), "--frames", "1", "--dry-run"])
-    out = capsys.readouterr().out
-    assert "--mode Color" in out and "--autofocus=yes" in out and "--focus" not in out
-    cli.main(["scan", str(tmp_path), "--frames", "1", "--dry-run", "--no-autofocus",
+    out = capsys.readouterr().out.strip()
+    assert out.startswith("scanimage --format=pnm --mode Color --resolution 2820 --frame 1")
+    assert "autofocus" not in out and "--focus" not in out
+    cli.main(["scan", str(tmp_path), "--frames", "1", "--dry-run", "--autofocus",
               "--focus", "5", "--depth", "16"])
     out = capsys.readouterr().out
-    assert "16bit Color" in out and "autofocus" not in out and "--focus 5" in out
+    assert "16bit Color" in out and "--autofocus=yes" in out and "--focus 5" in out
 
 
 def test_gui_scan_args_defaults():
     from filmscan.guicommon import scan_args
     a = scan_args("Colour negative", "6", 95, "strip")
-    assert "--no-autofocus" not in a and a[a.index("--depth") + 1] == "8"
-    a = scan_args("Colour negative", "6", 95, "strip", autofocus=False, sixteen_bit=True,
+    assert "--autofocus" not in a and a[a.index("--depth") + 1] == "8"
+    a = scan_args("Colour negative", "6", 95, "strip", autofocus=True, sixteen_bit=True,
                   focus="-24", resolution="600")
-    assert "--no-autofocus" in a and a[a.index("--depth") + 1] == "16"
+    assert "--autofocus" in a and a[a.index("--depth") + 1] == "16"
     assert a[a.index("--focus") + 1] == "-24" and a[a.index("--resolution") + 1] == "600"
 
 

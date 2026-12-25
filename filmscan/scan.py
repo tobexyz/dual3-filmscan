@@ -25,7 +25,7 @@ class ScanSettings:
     device: str | None = None
     resolution: int = 2820
     depth: str = "8"         # "8", "16" or "auto" (try 16, fall back to 8)
-    autofocus: bool = True
+    autofocus: bool = False
     timeout: float = 900.0   # seconds per frame
     scanimage: str = "scanimage"
     focus: int | None = None  # manual focus value; None: the backend's default

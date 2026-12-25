@@ -85,6 +85,7 @@ def test_gui_calibration_before_first_scan(root, monkeypatch):
     answers = iter([None, True])
     monkeypatch.setattr(messagebox, "askyesnocancel", lambda *a, **kw: next(answers))
     app = App(root)
+    app.calib.set(True)
     monkeypatch.setattr(app, "_acquire", lambda: order.append("scan"))
     app._scan()
     assert order == [] and not app.calibrated
@@ -103,6 +104,7 @@ def test_gui_startup_detects_scanner_then_calibrates(root, monkeypatch):
     monkeypatch.setattr(messagebox, "askyesnocancel", lambda *a, **kw: True)
     monkeypatch.setattr(messagebox, "showinfo", lambda *a, **kw: order.append("insert"))
     app = g.App(root)
+    app.calib.set(True)
     app.startup_check()
     _pump(app, root, lambda: order == ["find", "cal", "insert"] and not app.busy)
     assert app.scanner.get() == "avision:libusb:001:031"

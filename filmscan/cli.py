@@ -96,9 +96,9 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--depth", choices=["auto", "16", "8"], default="8",
                    help="8: --mode Color (default); 16: --mode '16bit Color' (not verified "
                         "on the Dual III yet); auto: 16 bit, 8 bit if the mode is refused")
-    g.add_argument("--autofocus", action=argparse.BooleanOptionalAction, default=True,
-                   help="pass --autofocus=yes to the backend (default on; "
-                        "--no-autofocus to turn it off)")
+    g.add_argument("--autofocus", action=argparse.BooleanOptionalAction, default=False,
+                   help="pass --autofocus=yes to the backend (default off: the plain "
+                        "command line sequence --mode/--resolution/--frame is the proven one)")
     g.add_argument("--focus", type=int, metavar="N",
                    help="manual focus value (--focus N of the backend)")
     g.add_argument("--pause", type=float, default=10.0, metavar="S",

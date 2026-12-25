@@ -129,6 +129,8 @@ def test_qt_calibration_before_first_scan(qapp, monkeypatch):
     import filmscan.gui_qt as g
     monkeypatch.setattr(g, "run_backend_calibration", lambda log, cancelled=None: order.append("cal"))
     w = MainWindow()
+    assert not w.calib_check.isChecked() and not w.autofocus.isChecked()   # proven sequence by default
+    w.calib_check.setChecked(True)
     monkeypatch.setattr(w, "_acquire", lambda: order.append("scan"))
     monkeypatch.setattr(w, "_tell_insert_holder", lambda: order.append("insert"))
     answers = iter(["cancel", "go"])
@@ -148,6 +150,7 @@ def test_qt_skip_and_disabled_calibration(qapp, monkeypatch):
     import filmscan.gui_qt as g
     monkeypatch.setattr(g, "find_scanner", lambda: "avision:libusb:001:031")
     w = MainWindow()
+    w.calib_check.setChecked(True)
     monkeypatch.setattr(w, "_acquire", lambda: order.append("scan"))
     monkeypatch.setattr(w, "_ask_remove_holder", lambda: "skip")
     w.startup_check()

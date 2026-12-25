@@ -35,7 +35,7 @@ holder), then the film holder inserted. Check that `scanimage -L` lists the
 scanner.
 
 ```sh
-# scan 6 frames of a colour negative strip at 2820 dpi (8 bit, autofocus on)
+# scan 6 frames of a colour negative strip at 2820 dpi (8 bit, no autofocus)
 filmscan scan out/ --frames 6 --name roll01
 
 # keep the raw 16 bit scans for re-developing later
@@ -124,7 +124,7 @@ filmscan firmware --force DS_Dual3.BIN          # upload even if the unit does n
 filmscan calibrate [--save PREFIX]              # read dark/white calibration data (empty holder)
 ```
 
-The calibration the GUI asks for is the backend's own: with an empty holder, opening the device with `scanimage --help` makes the avision backend calibrate the Dual III; with the holder still inserted it skips this and filmscan says so. `Scanner > Read raw calibration data` (and `filmscan calibrate`) is the diagnostic libusb helper; do not run it right before a scan. Every scanimage call is logged with its exact command line, stderr is streamed live into the log window, and a scan that exceeds `--timeout` (default 900 s per frame) is killed with a clear error. The GUI asks for a calibration at start and before the first scan of a session (remove the holder, calibrate, insert the holder; it can be skipped or switched off with the checkbox), and **Help > Quick guide** shows the whole procedure. Use the **Scanner** menu: *Upload firmware from file…*, *Upload
+The calibration the GUI asks for is the backend's own: with an empty holder, opening the device with `scanimage --help` makes the avision backend calibrate the Dual III; with the holder still inserted it skips this and filmscan says so. `Scanner > Read raw calibration data` (and `filmscan calibrate`) is the diagnostic libusb helper; do not run it right before a scan. Every scanimage call is logged with its exact command line, stderr is streamed live into the log window, and a scan that exceeds `--timeout` (default 900 s per frame) is killed with a clear error. With *Calibrate at start and before the first scan* ticked (off by default), the GUI asks for a calibration at start and before the first scan of a session (remove the holder, calibrate, insert the holder; it can be skipped or switched off with the checkbox), and **Help > Quick guide** shows the whole procedure. Use the **Scanner** menu: *Upload firmware from file…*, *Upload
 firmware from Minolta software folder…* and *Read calibration data…*. The
 firmware file is searched by its MD5 (`4ff77c4a…`, 47900 bytes) and sent
 unmodified; the firmware itself is vendor software and is not part of this
@@ -146,7 +146,7 @@ GUIs were only exercised with raw PNM files, headless: Qt with
 `QT_QPA_PLATFORM=offscreen`, Tk under a virtual X server):
 
 * `scanimage` option names and values (`--frame` is assumed to count from 1,
-  `--autofocus=yes` and `--focus N`, autofocus is on by default (`--no-autofocus` turns it off); the bit depth is chosen with `--mode`: `16bit Color`, or
+  `--autofocus=yes` and `--focus N`, autofocus is OFF by default (`--autofocus` turns it on; the plain `--mode/--resolution/--frame` sequence is the one proven on the hardware); the bit depth is chosen with `--mode`: `16bit Color`, or
   `Color` for 8 bit, since the backend has no `--depth`), whether the backend
   accepts 16 bit at 2820 dpi (`--depth auto` falls back to the 8 bit mode if the
   error mentions the mode),

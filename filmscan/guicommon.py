@@ -6,7 +6,7 @@ FILMS = {"Colour negative": "color-neg", "B&W negative": "bw-neg", "Slide": "sli
 
 def scan_args(film_label: str, frames: str, quality: int, name: str,
               start: str = "", overwrite: bool = False, keep_raw: bool = False,
-              tiff16: bool = False, autofocus: bool = True,
+              tiff16: bool = False, autofocus: bool = False,
               pnm_files: list[str] | None = None, flip: bool = False,
               sixteen_bit: bool = False, focus: str = "",
               resolution: str = "") -> list[str]:
@@ -22,8 +22,8 @@ def scan_args(film_label: str, frames: str, quality: int, name: str,
         a.append("--keep-raw")
     if tiff16:
         a.append("--tiff16")
-    if not autofocus:
-        a.append("--no-autofocus")
+    if autofocus:
+        a.append("--autofocus")
     if focus.strip():
         a += ["--focus", focus.strip()]
     if resolution.strip():
@@ -50,13 +50,13 @@ Quick guide — Minolta Dimage Scan Dual III
    restart.
 3. Take the film holder OUT. Calibration reads the dark and white reference
    without film (the scanner itself recalibrates with the holder removed).
-   filmscan asks for this at start and before the first scan; the backend
-   then calibrates the scanner when it opens it. Scanner > Calibrate repeats
-   it. You can skip it or switch it off with the check box.
+   The backend calibrates the scanner when it opens it with an empty
+   holder: Scanner > Calibrate does that. Optionally tick "Calibrate at start
+   and before the first scan" (off by default) to be asked automatically.
 4. When asked, insert the film holder with the strip.
 5. Choose the film type (colour negative, B&W negative, slide), the frames to
    scan (6, 1-4 or 2,5), the output folder and the file prefix.
-6. Press "Scan strip". Defaults: autofocus on (untick it or give a manual
+6. Press "Scan strip". Defaults: no autofocus (tick it to try it, or give a manual
    "Focus" value), 8 bit ("16 bit" is experimental). This takes one to two minutes per frame. Cancel stops after the current frame.
 7. Check the thumbnails. Turn frames that are the wrong way round with the
    rotate buttons. If text or signs in the picture are MIRRORED, the film lay

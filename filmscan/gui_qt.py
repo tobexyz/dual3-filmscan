@@ -107,7 +107,6 @@ class MainWindow(QMainWindow):
         self.keep_raw.setChecked(True)
         self.tiff16 = QCheckBox("Also write 16 bit TIFF")
         self.autofocus = QCheckBox("Autofocus")
-        self.autofocus.setChecked(True)
         self.sixteen = QCheckBox("16 bit scan (experimental)")
         self.sixteen.setToolTip("Scan with --mode '16bit Color' (16 bit per channel). "
                                 "Also ticks the 16 bit TIFF output.")
@@ -118,7 +117,7 @@ class MainWindow(QMainWindow):
         self.overwrite = QCheckBox("Allow overwriting existing files")
         self.flip_check = QCheckBox("Flip all frames horizontally (mirrored text)")
         self.calib_check = QCheckBox("Calibrate at start and before the first scan")
-        self.calib_check.setChecked(True)
+        self.calib_check.setChecked(False)
 
         self.scanner_label = QLabel("not checked yet")
         self.scanner_label.setWordWrap(True)
