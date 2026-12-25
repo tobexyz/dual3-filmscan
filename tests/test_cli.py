@@ -571,3 +571,71 @@ def test_start_sequence_asks_calibrates_waits_then_scans(tmp_path, monkeypatch, 
 def test_scan_without_calibrate_prints_a_reminder(tmp_path, capsys):
     cli.main(["scan", str(tmp_path / "o"), "--frames", "1", "--scanimage", str(tmp_path / "missing")])
     assert "use --calibrate" in capsys.readouterr().err
+
+
+def _counting_scanner(tmp_path, body):
+    """A scanimage whose scan calls are counted (device names are logged in `scans`);
+    `body` (plain python, column 0) runs per scan call and may exit."""
+    cnt = tmp_path / "scans"
+    neg = tmp_path / "frame.pnm"
+    write_pnm(neg, (scene_to_negative(make_scene()) * 255).astype(np.uint8))
+    head = (
+        "import os\n"
+        "a = sys.argv[1:]\n"
+        "if a == ['-L']:\n"
+        f"    open({str(tmp_path / 'L')!r}, 'a').write('x')\n"
+        "    sys.stdout.write(os.environ['FAKE_L']); sys.exit(0)\n"
+        f"open({str(cnt)!r}, 'a').write(a[a.index('-d') + 1] + ' ')\n")
+    tail = f"sys.stdout.buffer.write(open({str(neg)!r}, 'rb').read())\n"
+    p = tmp_path / "scanimage"
+    p.write_text(f"#!{sys.executable}\nimport sys, time\n" + head + textwrap.dedent(body) + tail)
+    p.chmod(p.stat().st_mode | stat.S_IEXEC)
+    return p, cnt
+
+
+def test_open_failure_with_unchanged_device_stops_the_strip(tmp_path, monkeypatch, capsys):
+    from filmscan.scan import NOT_RESPONDING_HELP
+    monkeypatch.setenv("FAKE_L", LIST)
+    monkeypatch.delenv("FILMSCAN_DEVICE", raising=False)
+    sc, cnt = _counting_scanner(tmp_path, '''
+        sys.stderr.write("scanimage: open of device avision:libusb:001:031 failed: Invalid argument\\\\n"); sys.exit(1)
+    ''')
+    rc = cli.main(["scan", str(tmp_path / "o"), "--frames", "4", "--scanimage", str(sc)])
+    err = capsys.readouterr().err
+    assert rc == 1 and NOT_RESPONDING_HELP in err
+    assert len(cnt.read_text().split()) == 1           # one attempt, frames 2-4 never tried
+    assert (tmp_path / "L").read_text() == "xx"        # start + one re-check of the device name
+
+
+def test_stale_device_name_is_replaced_once_and_the_scan_goes_on(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_L", LIST)
+    monkeypatch.delenv("FILMSCAN_DEVICE", raising=False)
+    sc, cnt = _counting_scanner(tmp_path, '''
+        if a[a.index("-d") + 1] == "avision:libusb:001:031":
+            sys.stderr.write("scanimage: open of device avision:libusb:001:031 failed: Invalid argument\\\\n"); sys.exit(1)
+    ''')
+    # the first -L answer is replaced by a new one after the unit was power cycled
+    state = {"n": 0}
+    real = cli.detect_device
+
+    def fake_detect(scanimage, timeout=120.0, refresh=False, log=lambda m: None):
+        state["n"] += 1
+        return "avision:libusb:001:031" if state["n"] == 1 else "avision:libusb:001:090"
+
+    monkeypatch.setattr(cli, "detect_device", fake_detect)
+    rc = cli.main(["scan", str(tmp_path / "o"), "--frames", "2", "--scanimage", str(sc)])
+    assert rc == 0
+    assert cnt.read_text().split() == ["avision:libusb:001:031", "avision:libusb:001:090",
+                                       "avision:libusb:001:090"]
+
+
+def test_backend_message_scanner_not_responding_stops_the_strip(tmp_path, monkeypatch, capsys):
+    from filmscan.scan import NOT_RESPONDING_HELP
+    monkeypatch.setenv("FAKE_L", LIST)
+    monkeypatch.delenv("FILMSCAN_DEVICE", raising=False)
+    sc, cnt = _counting_scanner(tmp_path, '''
+        sys.stderr.write("[21:40:18.4] [avision] scanner not responding\\\\nscanimage: sane_read: weird\\\\n"); sys.exit(1)
+    ''')
+    rc = cli.main(["scan", str(tmp_path / "o"), "--frames", "3", "--scanimage", str(sc)])
+    assert rc == 1 and NOT_RESPONDING_HELP in capsys.readouterr().err
+    assert len(cnt.read_text().split()) == 1

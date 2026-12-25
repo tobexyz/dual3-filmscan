@@ -26,6 +26,8 @@ class ScannerNotResponding(ScanError):
 
 
 IO_ERROR = re.compile(r"Error during device I/O", re.I)
+# the device cannot be opened at all: a dead unit, or a stale device name (new USB number)
+OPEN_FAILED = re.compile(r"open of device .* failed", re.I)
 NOT_RESPONDING_HELP = (
     "Scanner not responding: switch it off, wait 45 s, switch it on, wait 45 s, "
     "upload the firmware if asked, calibrate with an EMPTY holder, then insert the "
@@ -195,6 +197,8 @@ def scan_frame(s: ScanSettings, frame: int, out: Path,
         if res.returncode == 0 and out.exists() and out.stat().st_size > 0:
             return depth
         last = last_error(err) or f"scanimage exit code {res.returncode}"
+        if re.search(r"scanner not responding", err, re.I):   # the backend says so itself
+            last = f"{last} (the backend reports: scanner not responding)"
         try:  # keep the full output for debugging
             lp = log_path()
             lp.parent.mkdir(parents=True, exist_ok=True)

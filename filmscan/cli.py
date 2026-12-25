@@ -14,16 +14,13 @@ from pathlib import Path
 from . import __version__, device
 from .numbering import assign_numbers
 from .pipeline import DevelopOptions, develop_strip
-from .scan import (IO_ERROR, backend_calibrate, NOT_RESPONDING_HELP, ScanError, ScannerNotResponding,
+from .scan import (IO_ERROR, OPEN_FAILED, backend_calibrate, NOT_RESPONDING_HELP, ScanError, ScannerNotResponding,
                    ScanSettings, build_command, detect_device, scan_frame)
 
 
 # failures worth waiting for: the unit says it is busy / not ready. An I/O error is not
 # one of them: the unit does not answer any more and needs a power cycle
 RETRYABLE = re.compile(r"busy|not ready", re.I)
-
-
-STALE_DEVICE = re.compile(r"Invalid argument|No such|not found|Access denied", re.I)
 
 
 def sleep_cancellable(seconds: float, cancelled=lambda: False) -> None:
@@ -226,34 +223,44 @@ def run_scan(args: argparse.Namespace, rawdir: Path,
         first = False
         log(f"frame {n}: scanning (can take a minute or two)")
         depth = None
-        for attempt in range(args.retries + 1):
+        attempt = 0
+        redetected = False
+        while True:
             try:
                 depth = scan_frame(settings, n, out, log, cancelled)
                 break
             except ScanError as exc:
-                if IO_ERROR.search(str(exc)):
-                    log(f"frame {n}: {exc}")
+                msg = str(exc)
+                dead = bool(IO_ERROR.search(msg) or OPEN_FAILED.search(msg)
+                            or "scanner not responding" in msg.lower())
+                if dead and OPEN_FAILED.search(msg) and args.device is None and not redetected:
+                    # the device name may just be stale (new USB number): look once,
+                    # but never retry a name that is still the same
+                    redetected = True
+                    try:
+                        dev = detect_device(args.scanimage, refresh=True, log=log)
+                    except ScanError:
+                        dev = None
+                    if dev and dev != settings.device:
+                        log(f"scanner: {dev}")
+                        settings = dataclasses.replace(settings, device=dev)
+                        continue
+                if dead:
+                    # the unit does not answer: every further attempt only
+                    # prolongs the hang, so the whole strip stops here
+                    log(f"frame {n}: {msg}")
                     log(NOT_RESPONDING_HELP)
                     if not got:
                         raise ScannerNotResponding(NOT_RESPONDING_HELP) from exc
                     return got           # keep what is already scanned
-                if attempt >= args.retries or not RETRYABLE.search(str(exc)) or cancelled():
+                if attempt >= args.retries or not RETRYABLE.search(msg) or cancelled():
                     log(f"frame {n}: FAILED, skipped: {exc}")
                     break
                 wait = args.retry_wait * 2 ** attempt
                 log(f"frame {n}: scanner busy ({exc}); waiting {wait:g} s, "
                     f"retry {attempt + 1}/{args.retries}")
                 sleep_cancellable(wait, cancelled)
-                # `scanimage -L` talks to the unit: only ask again when the device
-                # name itself looks stale (not for a plain busy/I-O error)
-                if args.device is None and STALE_DEVICE.search(str(exc)):
-                    try:
-                        dev = detect_device(args.scanimage, refresh=True)
-                    except ScanError:
-                        dev = None
-                    if dev and dev != settings.device:
-                        log(f"scanner: {dev}")
-                        settings = dataclasses.replace(settings, device=dev)
+                attempt += 1
         if depth is None:
             continue
         log(f"frame {n}: ok ({depth} bit), raw scan: {out}")
