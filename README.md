@@ -74,7 +74,7 @@ Film types (`--film`): `color-neg` (default), `bw-neg`, `slide`. Orientation
 is manual: all frames get the fixed 90 degree clockwise turn that the holder
 needs; add `--rotate 180` for all frames or `--rotate-frame 3:90` for one.
 
-A frame that fails to scan is reported and skipped; the others continue.
+The scanner is given `--pause` seconds (default 5) between frames. A frame that fails because the scanner is still busy (open or I/O error) is retried `--retries` times (default 3) after 5, 10, 20 s (`--retry-wait`), detecting the device again each time. A frame that still fails is reported and skipped; the others continue.
 `filmscan scan --help` lists all options.
 
 ## GUI

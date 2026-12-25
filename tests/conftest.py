@@ -37,3 +37,10 @@ def neg_frames(tmp_path):
         write_pnm(p, to_raw16(scene_to_negative(sc)))
         paths.append(p)
     return paths
+
+
+@pytest.fixture(autouse=True)
+def no_real_sleep(monkeypatch):
+    """Pauses and retry waits between frames must not slow the tests."""
+    import filmscan.cli
+    monkeypatch.setattr(filmscan.cli, "sleep_cancellable", lambda s, c=lambda: False: None)

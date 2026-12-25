@@ -2,16 +2,29 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import os
+import re
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from . import __version__, device
 from .numbering import assign_numbers
 from .pipeline import DevelopOptions, develop_strip
 from .scan import ScanError, ScanSettings, build_command, detect_device, scan_frame
+
+
+# failures worth waiting for: the unit is still busy after the previous frame
+RETRYABLE = re.compile(r"open of device|device I/O|busy", re.I)
+
+
+def sleep_cancellable(seconds: float, cancelled=lambda: False) -> None:
+    end = time.monotonic() + seconds
+    while time.monotonic() < end and not cancelled():
+        time.sleep(min(0.1, max(0.0, end - time.monotonic())))
 
 
 def parse_frames(spec: str) -> list[int]:
@@ -85,6 +98,13 @@ def build_parser() -> argparse.ArgumentParser:
                         "--no-autofocus to turn it off)")
     g.add_argument("--focus", type=int, metavar="N",
                    help="manual focus value (--focus N of the backend)")
+    g.add_argument("--pause", type=float, default=5.0, metavar="S",
+                   help="seconds to wait between frames (default 5)")
+    g.add_argument("--retries", type=int, default=3, metavar="N",
+                   help="retries of a frame that fails because the scanner is busy "
+                        "(open/I-O error); waits retry-wait, 2x, 4x ... (default 3)")
+    g.add_argument("--retry-wait", type=float, default=5.0, metavar="S",
+                   help="first wait before a retry (default 5 s)")
     g.add_argument("--timeout", type=float, default=900.0, help="seconds per frame")
     g.add_argument("--scanimage", default=os.environ.get("FILMSCAN_SCANIMAGE", "scanimage"),
                    help="path of scanimage (default: $FILMSCAN_SCANIMAGE, else scanimage)")
@@ -175,6 +195,7 @@ def run_scan(args: argparse.Namespace, rawdir: Path,
                             args.autofocus, args.timeout,
                             args.scanimage, args.focus)
     got: list[tuple[int, Path]] = []
+    first = True
     for n in args.frames:
         if cancelled():
             log("cancelled")
@@ -184,11 +205,33 @@ def run_scan(args: argparse.Namespace, rawdir: Path,
             depth = 8 if args.depth == "8" else 16
             print(" ".join(build_command(settings, n, depth)), f"> {out}")
             continue
-        log(f"frame {n}: scanning (can take a minute or two)")
-        try:
-            depth = scan_frame(settings, n, out, log, cancelled)
-        except ScanError as exc:
-            log(f"frame {n}: FAILED, skipped: {exc}")
+        if not first and args.pause > 0:
+            log(f"waiting {args.pause:g} s for the scanner to settle")
+            sleep_cancellable(args.pause, cancelled)
+        first = False
+        log(f"frame {n}: scanning (autofocus + scan can take a minute or two)")
+        depth = None
+        for attempt in range(args.retries + 1):
+            try:
+                depth = scan_frame(settings, n, out, log, cancelled)
+                break
+            except ScanError as exc:
+                if attempt >= args.retries or not RETRYABLE.search(str(exc)) or cancelled():
+                    log(f"frame {n}: FAILED, skipped: {exc}")
+                    break
+                wait = args.retry_wait * 2 ** attempt
+                log(f"frame {n}: scanner busy ({exc}); waiting {wait:g} s, "
+                    f"retry {attempt + 1}/{args.retries}")
+                sleep_cancellable(wait, cancelled)
+                if args.device is None:   # the USB number may have changed
+                    try:
+                        dev = detect_device(args.scanimage)
+                    except ScanError:
+                        dev = None
+                    if dev and dev != settings.device:
+                        log(f"scanner: {dev}")
+                        settings = dataclasses.replace(settings, device=dev)
+        if depth is None:
             continue
         log(f"frame {n}: ok ({depth} bit)")
         got.append((n, out))

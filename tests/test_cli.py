@@ -344,3 +344,45 @@ def test_gui_scan_args_defaults():
                   focus="-24", resolution="600")
     assert "--no-autofocus" in a and a[a.index("--depth") + 1] == "16"
     assert a[a.index("--focus") + 1] == "-24" and a[a.index("--resolution") + 1] == "600"
+
+
+def test_busy_scanner_is_retried_with_growing_waits(tmp_path, monkeypatch, capsys):
+    waits = []
+    monkeypatch.setattr(cli, "sleep_cancellable", lambda s, c=lambda: False: waits.append(s))
+    monkeypatch.delenv("FILMSCAN_DEVICE", raising=False)
+    monkeypatch.setenv("FAKE_L", LIST)
+    cnt = tmp_path / "count"
+    neg = tmp_path / "frame.pnm"
+    write_pnm(neg, (scene_to_negative(make_scene()) * 255).astype(np.uint8))
+    sc = _script(tmp_path, "scanimage", f"""
+        import os
+        if sys.argv[1:] == ["-L"]:
+            sys.stdout.write(os.environ["FAKE_L"]); sys.exit(0)
+        n = int(open({str(cnt)!r}).read()) if os.path.exists({str(cnt)!r}) else 0
+        open({str(cnt)!r}, "w").write(str(n + 1))
+        if n < 2:
+            sys.stderr.write("scanimage: open of device avision:libusb:001:045 failed: Error during device I/O\\\\n")
+            sys.exit(1)
+        sys.stdout.buffer.write(open({str(neg)!r}, "rb").read())
+    """)
+    rc = cli.main(["scan", str(tmp_path / "o"), "--frames", "2", "--scanimage", str(sc)])
+    err = capsys.readouterr().err
+    assert rc == 0 and len(list((tmp_path / "o").glob("*.jpg"))) == 2
+    assert err.count("scanner busy") == 2
+    assert [w for w in waits if w != 5.0] == [10.0]       # 5, 10 for the retries; 5 = pause
+    assert err.count("retry 1/3") == 1 and err.count("retry 2/3") == 1
+
+
+def test_retries_give_up_and_timeouts_are_not_retried(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_L", LIST)
+    sc = _script(tmp_path, "scanimage", """
+        import os
+        if sys.argv[1:] == ["-L"]:
+            sys.stdout.write(os.environ["FAKE_L"]); sys.exit(0)
+        sys.stderr.write("scanimage: open of device x failed: Error during device I/O\\\\n"); sys.exit(1)
+    """)
+    rc = cli.main(["scan", str(tmp_path / "o"), "--frames", "1", "--retries", "2",
+                   "--scanimage", str(sc)])
+    err = capsys.readouterr().err
+    assert rc == 1 and err.count("scanner busy") == 2 and "FAILED, skipped" in err
+    assert cli.RETRYABLE.search("scanimage timed out after 1 s (killed)") is None
