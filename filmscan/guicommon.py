@@ -7,7 +7,9 @@ FILMS = {"Colour negative": "color-neg", "B&W negative": "bw-neg", "Slide": "sli
 def scan_args(film_label: str, frames: str, quality: int, name: str,
               start: str = "", overwrite: bool = False, keep_raw: bool = False,
               tiff16: bool = False, autofocus: bool = True,
-              pnm_files: list[str] | None = None) -> list[str]:
+              pnm_files: list[str] | None = None, flip: bool = False,
+              sixteen_bit: bool = False, focus: str = "",
+              resolution: str = "") -> list[str]:
     """GUI choices as `filmscan scan` options, so the CLI parser is the one
     place that knows defaults and validation."""
     a = ["--film", FILMS[film_label], "--frames", frames,
@@ -22,6 +24,86 @@ def scan_args(film_label: str, frames: str, quality: int, name: str,
         a.append("--tiff16")
     if not autofocus:
         a.append("--no-autofocus")
+    if focus.strip():
+        a += ["--focus", focus.strip()]
+    if resolution.strip():
+        a += ["--resolution", resolution.strip()]
+    a += ["--depth", "16" if sixteen_bit else "8"]
+    if flip:
+        a.append("--flip")
     if pnm_files:
         a += ["--from-pnm", *pnm_files]
     return a
+
+
+GUIDE_TITLE = "Quick guide"
+GUIDE = """\
+Quick guide — Minolta Dimage Scan Dual III
+
+1. Power on the scanner and wait about 45 seconds. It has no firmware after
+   power-on: while it reports "cover open" it is still booting or waiting
+   for the firmware.
+2. If it needs the firmware (or after every power-on, to be safe): menu
+   Scanner > Upload firmware, and choose DS_Dual3.BIN or the folder of the
+   Minolta software. This takes about 30 seconds. The scanner's USB device
+   number changes afterwards; if you use FILMSCAN_DEVICE, set it again and
+   restart.
+3. Take the film holder OUT. Calibration reads the dark and white reference
+   without film (the scanner itself recalibrates with the holder removed).
+   filmscan asks for this at start and before the first scan; the backend
+   then calibrates the scanner when it opens it. Scanner > Calibrate repeats
+   it. You can skip it or switch it off with the check box.
+4. When asked, insert the film holder with the strip.
+5. Choose the film type (colour negative, B&W negative, slide), the frames to
+   scan (6, 1-4 or 2,5), the output folder and the file prefix.
+6. Press "Scan strip". Defaults: autofocus on (untick it or give a manual
+   "Focus" value), 8 bit ("16 bit" is experimental). This takes one to two minutes per frame. Cancel stops after the current frame.
+7. Check the thumbnails. Turn frames that are the wrong way round with the
+   rotate buttons. If text or signs in the picture are MIRRORED, the film lay
+   the wrong way round (emulsion side): use the flip button (mirror
+   left-right) on that frame, or "Flip all frames" in the settings.
+8. Press "Save JPEGs". Existing files are never overwritten silently.
+
+If a scan hangs: the log shows the exact scanimage command; it is stopped
+after the timeout (15 minutes per frame, --timeout in the CLI).
+
+Notes: only one program can use the scanner at a time (close scanimage and
+saned). Keep the scanner's firmware file out of public repositories. If
+something fails, the full scanner output of the last scan is in
+~/.cache/filmscan/last-scan.log.
+"""
+
+CAL_REMOVE_TITLE = "Calibration"
+CAL_REMOVE_TEXT = ("Remove the film holder from the scanner, then press "
+                   "\"Calibrate\". The dark and white reference is read without film.\n\n"
+                   "Nothing is stored in the scanner. You can skip this step.")
+CAL_INSERT_TEXT = "Calibration finished. Insert the film holder with the strip now."
+
+
+def find_scanner() -> str:
+    """Text for the 'Scanner:' label: $FILMSCAN_DEVICE, else `scanimage -L`
+    (the USB number changes with every power cycle, so it is never cached
+    for scanning). Never raises."""
+    import os
+
+    from .scan import ScanError, detect_device
+    forced = os.environ.get("FILMSCAN_DEVICE")
+    if forced:
+        return f"{forced} (from FILMSCAN_DEVICE)"
+    try:
+        dev = detect_device(os.environ.get("FILMSCAN_SCANIMAGE", "scanimage"), refresh=True)
+    except ScanError as exc:
+        return f"not detected: {exc}"
+    return dev or "not found: switch the scanner on and upload the firmware, then Refresh"
+
+
+def run_backend_calibration(log, cancelled=lambda: False) -> None:
+    """Calibrate with the backend itself (scanimage --help with an empty
+    holder), on the device that is detected now. Raises ScanError."""
+    import os
+
+    from .scan import backend_calibrate, detect_device
+    scanimage = os.environ.get("FILMSCAN_SCANIMAGE", "scanimage")
+    dev = os.environ.get("FILMSCAN_DEVICE") or detect_device(scanimage)
+    log(f"scanner: {dev or 'default device'}")
+    backend_calibrate(scanimage, dev, log=log, cancelled=cancelled)

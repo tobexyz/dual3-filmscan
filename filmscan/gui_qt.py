@@ -11,15 +11,18 @@ import threading
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QObject, QSize, Qt, Signal
+from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox,
+    QApplication, QCheckBox, QDialog, QDialogButtonBox, QComboBox, QFileDialog, QFormLayout, QGroupBox,
     QHBoxLayout, QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem,
     QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
     QSizePolicy, QSpinBox, QSplitter, QVBoxLayout, QWidget)
 
-from .guicommon import FILMS, scan_args
+from . import device
+from .guicommon import (CAL_INSERT_TEXT, CAL_REMOVE_TEXT, CAL_REMOVE_TITLE, FILMS,
+                        GUIDE, GUIDE_TITLE, find_scanner, run_backend_calibration,
+                        scan_args)
 from .session import Session
 
 THUMB = 150
@@ -30,6 +33,7 @@ class Worker(QObject):
     log = Signal(str)
     finished = Signal()
     failed = Signal(str)
+    frame_ready = Signal(int)   # a frame was scanned and its quick preview exists
 
     def start(self, work: Callable[[], None]) -> None:
         def target() -> None:
@@ -71,6 +75,7 @@ class PreviewLabel(QLabel):
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
+        self.calibrated = False   # calibrated or skipped in this session
         self.setWindowTitle("filmscan — Minolta Dimage Scan Dual III")
         self.session = Session()
         self.busy = False
@@ -98,13 +103,34 @@ class MainWindow(QMainWindow):
         self.quality = QSpinBox()
         self.quality.setRange(1, 100)
         self.quality.setValue(95)
-        self.keep_raw = QCheckBox("Keep raw scans")
+        self.keep_raw = QCheckBox("Keep raw scans (always saved to <output>/raw right after each frame)")
+        self.keep_raw.setChecked(True)
         self.tiff16 = QCheckBox("Also write 16 bit TIFF")
         self.autofocus = QCheckBox("Autofocus")
         self.autofocus.setChecked(True)
+        self.sixteen = QCheckBox("16 bit scan (experimental)")
+        self.sixteen.setToolTip("Scan with --mode '16bit Color' (16 bit per channel). "
+                                "Also ticks the 16 bit TIFF output.")
+        self.sixteen.toggled.connect(lambda on: self.tiff16.setChecked(on or self.tiff16.isChecked()))
+        self.focus = QLineEdit()
+        self.focus.setPlaceholderText("manual focus value, empty = default")
+        self.resolution = QLineEdit("2820")
         self.overwrite = QCheckBox("Allow overwriting existing files")
+        self.flip_check = QCheckBox("Flip all frames horizontally (mirrored text)")
+        self.calib_check = QCheckBox("Calibrate at start and before the first scan")
+        self.calib_check.setChecked(True)
+
+        self.scanner_label = QLabel("not checked yet")
+        self.scanner_label.setWordWrap(True)
+        self.scanner_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.btn_refresh = QPushButton("Refresh")
+        self.btn_refresh.clicked.connect(self._refresh_device)
+        dev_row = QHBoxLayout()
+        dev_row.addWidget(self.scanner_label, 1)
+        dev_row.addWidget(self.btn_refresh)
 
         form = QFormLayout()
+        form.addRow("Scanner", dev_row)
         form.addRow("Film", self.film)
         form.addRow("Frames", self.frames)
         form.addRow("Output folder", out_row)
@@ -113,8 +139,13 @@ class MainWindow(QMainWindow):
         form.addRow("JPEG quality", self.quality)
         form.addRow(self.keep_raw)
         form.addRow(self.tiff16)
+        form.addRow("Resolution (dpi)", self.resolution)
+        form.addRow("Focus", self.focus)
         form.addRow(self.autofocus)
+        form.addRow(self.sixteen)
         form.addRow(self.overwrite)
+        form.addRow(self.flip_check)
+        form.addRow(self.calib_check)
         box = QGroupBox("Settings")
         box.setLayout(form)
 
@@ -150,6 +181,12 @@ class MainWindow(QMainWindow):
             b.clicked.connect(lambda _=False, d=deg: self._rotate_selected(d))
             rot.addWidget(b)
             self.rot_btns.append(b)
+        b = QPushButton("⇋ Flip")
+        b.setToolTip("Mirror the selected frame left-right (use when text is mirrored)")
+        b.setEnabled(False)
+        b.clicked.connect(self._flip_selected)
+        rot.addWidget(b)
+        self.rot_btns.append(b)
         rot.addStretch(1)
         self.frame_label = QLabel("")
         rot.addWidget(self.frame_label)
@@ -191,8 +228,17 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
         self.statusBar().showMessage("Ready.")
 
+        menu = self.menuBar().addMenu("&Scanner")
+        self.scanner_actions = [
+            menu.addAction("Upload firmware from file…", self._firmware_file),
+            menu.addAction("Upload firmware from Minolta software folder…", self._firmware_dir),
+            menu.addAction("Calibrate…", self._calibrate),
+            menu.addAction("Read raw calibration data (diagnostic)…", self._calibrate_raw)]
+        self.menuBar().addMenu("&Help").addAction("Quick guide", self._show_guide)
+
         self.worker = Worker()
         self.worker.log.connect(self._append)
+        self.worker.frame_ready.connect(self._live_thumb)
         self.worker.failed.connect(self._error)
         self.worker.finished.connect(self._finish)
         self._done: Callable[[], None] = lambda: None
@@ -216,6 +262,9 @@ class MainWindow(QMainWindow):
         self.busy = busy
         for w in (self.btn_scan, self.btn_load):
             w.setEnabled(not busy)
+        for a in self.scanner_actions:
+            a.setEnabled(not busy)
+        self.btn_refresh.setEnabled(not busy)
         self.btn_cancel.setEnabled(busy)
         self.btn_save.setEnabled(not busy and bool(self.session.inputs))
         for b in self.rot_btns:
@@ -237,12 +286,16 @@ class MainWindow(QMainWindow):
                          self.quality.value(), self.prefix.text(), self.start.text(),
                          self.overwrite.isChecked(), self.keep_raw.isChecked(),
                          self.tiff16.isChecked(), self.autofocus.isChecked(),
-                         self.pnm_files)
+                         self.pnm_files, self.flip_check.isChecked(),
+                         self.sixteen.isChecked(), self.focus.text(), self.resolution.text())
 
     # -- actions ---------------------------------------------------------
     def _scan(self) -> None:
         self.pnm_files = []
-        self._acquire()
+        if self.calib_check.isChecked() and not self.calibrated:
+            self._calibration_flow(self._acquire)
+        else:
+            self._acquire()
 
     def _load(self) -> None:
         files, _ = QFileDialog.getOpenFileNames(
@@ -254,10 +307,16 @@ class MainWindow(QMainWindow):
 
     def _acquire(self) -> None:
         extra = self._extra_args()
+        out = Path(self.outdir.text()).expanduser()
         sig = self.worker.log
 
+        self.thumbs.clear()
+        self.pixmaps = {}
+        self.preview.set_pixmap(None)
+
         def work() -> None:
-            self.session.acquire(extra, sig.emit, self.cancel.is_set)
+            self.session.acquire(extra, sig.emit, self.cancel.is_set, out,
+                                 on_preview=self.worker.frame_ready.emit)
             sig.emit("developing preview…")
             self.session.preview(sig.emit)
 
@@ -272,6 +331,26 @@ class MainWindow(QMainWindow):
             self.session.preview(sig.emit)
 
         self._run(work, self._show_thumbs)
+
+    def _live_thumb(self, n: int) -> None:
+        """Show a frame as soon as it is scanned (quick preview; the final
+        strip-consistent preview replaces it when the run is over)."""
+        pix = QPixmap(str(self.session.previews[n]))
+        self.pixmaps[n] = pix
+        icon = QIcon(pix.scaled(THUMB, THUMB, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        for row in range(self.thumbs.count()):
+            item = self.thumbs.item(row)
+            if item.data(Qt.UserRole) == n:
+                item.setIcon(icon)
+                break
+        else:
+            item = QListWidgetItem(icon, f"Frame {n}")
+            item.setData(Qt.UserRole, n)
+            item.setTextAlignment(Qt.AlignHCenter)
+            self.thumbs.addItem(item)
+        if self.thumbs.currentRow() < 0:
+            self.thumbs.setCurrentRow(0)
+        self._append(f"frame {n} is ready to inspect (quick preview)")
 
     def _show_thumbs(self) -> None:
         keep = max(self.thumbs.currentRow(), 0)
@@ -290,7 +369,8 @@ class MainWindow(QMainWindow):
         self.thumbs.blockSignals(False)
         if self.thumbs.count():
             self.thumbs.setCurrentRow(min(keep, self.thumbs.count() - 1))
-        self._append(f"{len(self.pixmaps)} frame(s) ready — rotate if needed, then save.")
+        self._append(f"{len(self.pixmaps)} frame(s) ready. Raw scans are already in "
+                     f"{Path(self.outdir.text()) / 'raw'}; rotate/flip if needed, then press Save JPEGs.")
         self._set_busy(False)
 
     def _current_frame(self) -> int | None:
@@ -311,6 +391,13 @@ class MainWindow(QMainWindow):
         self.session.rotate(n, degrees)
         self._redevelop()
 
+    def _flip_selected(self) -> None:
+        n = self._current_frame()
+        if self.busy or n is None:
+            return
+        self.session.flip(n)
+        self._redevelop()
+
     def _save(self) -> None:
         out = Path(self.outdir.text()).expanduser()
         extra = self._extra_args()
@@ -324,6 +411,101 @@ class MainWindow(QMainWindow):
 
         self._run(work, lambda: None)
 
+    # -- scanner maintenance (filmscan.device) ---------------------------
+    def _firmware_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "DS_Dual3.BIN or a vendor file containing it", "", "All files (*)")
+        if path:
+            self._upload_firmware(path)
+
+    def _firmware_dir(self) -> None:
+        path = QFileDialog.getExistingDirectory(
+            self, "Folder of the Minolta software (searched for DS_Dual3.BIN)")
+        if path:
+            self._upload_firmware(path)
+
+    def _upload_firmware(self, path: str) -> None:
+        sig = self.worker.log
+        self._run(lambda: device.upload_firmware(Path(path), sig.emit, cancelled=self.cancel.is_set),
+                  lambda: self._append("firmware upload finished."))
+
+    def _show_guide(self) -> None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle(GUIDE_TITLE)
+        text = QPlainTextEdit(GUIDE)
+        text.setReadOnly(True)
+        buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        buttons.rejected.connect(dlg.reject)
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(text)
+        lay.addWidget(buttons)
+        dlg.resize(640, 560)
+        dlg.exec()
+
+    def _ask_remove_holder(self) -> str:
+        """'go', 'skip' or 'cancel'."""
+        box = QMessageBox(QMessageBox.Question, CAL_REMOVE_TITLE, CAL_REMOVE_TEXT, parent=self)
+        go = box.addButton("Calibrate", QMessageBox.AcceptRole)
+        skip = box.addButton("Skip calibration", QMessageBox.DestructiveRole)
+        box.addButton(QMessageBox.Cancel)
+        box.exec()
+        return "go" if box.clickedButton() is go else "skip" if box.clickedButton() is skip else "cancel"
+
+    def _tell_insert_holder(self) -> None:
+        QMessageBox.information(self, CAL_REMOVE_TITLE, CAL_INSERT_TEXT)
+
+    def _calibrate(self) -> None:
+        self._calibration_flow(lambda: None)
+
+    def _calibrate_raw(self) -> None:
+        """Diagnostic: the libusb helper that reads and prints the raw data."""
+        self._calibration_flow(lambda: None, raw=True)
+
+    def _calibration_flow(self, then: Callable[[], None], raw: bool = False) -> None:
+        """Ask to remove the holder, read the calibration data, ask to insert
+        the holder again; then call `then`. Cancel stops everything, skip
+        goes on without calibrating."""
+        ans = self._ask_remove_holder()
+        if ans == "cancel":
+            return
+        if ans == "skip":
+            self.calibrated = True
+            self._append("calibration skipped")
+            then()
+            return
+        sig = self.worker.log
+
+        def done() -> None:
+            self.calibrated = True
+            self._append("calibration data read.")
+            self._tell_insert_holder()
+            then()
+
+        if raw:
+            work = lambda: device.read_calibration(sig.emit, cancelled=self.cancel.is_set)  # noqa: E731
+        else:
+            work = lambda: run_backend_calibration(sig.emit, self.cancel.is_set)  # noqa: E731
+        self._run(work, done)
+
+    def _refresh_device(self, then: Callable[[], None] = lambda: None) -> None:
+        self.scanner_label.setText("looking for the scanner …")
+        result: list[str] = []
+
+        def done() -> None:
+            self.scanner_label.setText(result[0])
+            self._append(f"scanner: {result[0]}")
+            then()
+
+        self._run(lambda: result.append(find_scanner()), done)
+
+    def startup_check(self) -> None:
+        """Called once after the window is shown."""
+        def calibrate() -> None:
+            if self.calib_check.isChecked() and not self.calibrated and not self.busy:
+                self._calibration_flow(lambda: None)
+
+        self._refresh_device(calibrate)
+
     def closeEvent(self, ev) -> None:  # noqa: N802
         self.session.close()
         super().closeEvent(ev)
@@ -334,6 +516,7 @@ def main(argv: list[str] | None = None) -> int:
     app.setStyle("Fusion")
     win = MainWindow()
     win.show()
+    QTimer.singleShot(300, win.startup_check)
     return app.exec()
 
 

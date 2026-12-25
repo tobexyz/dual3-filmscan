@@ -16,7 +16,10 @@ from typing import Callable
 
 from PIL import Image, ImageTk
 
-from .guicommon import FILMS, scan_args
+from . import device
+from .guicommon import (CAL_INSERT_TEXT, CAL_REMOVE_TEXT, CAL_REMOVE_TITLE, FILMS,
+                        GUIDE, GUIDE_TITLE, find_scanner, run_backend_calibration,
+                        scan_args)
 from .session import Session
 
 THUMB = 240
@@ -29,6 +32,7 @@ class App(ttk.Frame):
         self.session = Session()
         self.q: queue.Queue[Callable[[], None]] = queue.Queue()
         self.busy = False
+        self.calibrated = False   # calibrated or skipped in this session
         self.cancel = threading.Event()
         self.pnm_files: list[str] = []
         self.photos: list[ImageTk.PhotoImage] = []
@@ -46,14 +50,25 @@ class App(ttk.Frame):
         self.start = tk.StringVar(value="")
         self.overwrite = tk.BooleanVar(value=False)
         self.quality = tk.IntVar(value=95)
-        self.keep_raw = tk.BooleanVar(value=False)
+        self.keep_raw = tk.BooleanVar(value=True)
         self.tiff16 = tk.BooleanVar(value=False)
         self.autofocus = tk.BooleanVar(value=True)
+        self.sixteen = tk.BooleanVar(value=False)
+        self.focus = tk.StringVar(value="")
+        self.resolution = tk.StringVar(value="2820")
+        self.calib = tk.BooleanVar(value=True)
+        self.flip = tk.BooleanVar(value=False)
+        self.scanner = tk.StringVar(value="not checked yet")
         self.status = tk.StringVar(value="Ready.")
 
         f = ttk.LabelFrame(self, text="Settings", padding=6)
         f.pack(fill="x")
         r = 0
+        ttk.Label(f, text="Scanner").grid(row=r, column=0, sticky="w")
+        ttk.Label(f, textvariable=self.scanner).grid(row=r, column=1, columnspan=4, sticky="w")
+        self.btn_refresh = ttk.Button(f, text="Refresh", command=self._refresh_device)
+        self.btn_refresh.grid(row=r, column=5, sticky="w")
+        r += 1
         ttk.Label(f, text="Film").grid(row=r, column=0, sticky="w")
         ttk.Combobox(f, textvariable=self.film, values=list(FILMS), state="readonly",
                      width=16).grid(row=r, column=1, sticky="w")
@@ -70,7 +85,7 @@ class App(ttk.Frame):
         ttk.Label(f, text="Prefix").grid(row=r, column=5, sticky="e")
         ttk.Entry(f, textvariable=self.name, width=10).grid(row=r, column=6)
         r += 1
-        ttk.Checkbutton(f, text="Keep raw scans", variable=self.keep_raw).grid(
+        ttk.Checkbutton(f, text="Keep raw scans (saved to <output>/raw right after each frame)", variable=self.keep_raw).grid(
             row=r, column=0, sticky="w")
         ttk.Checkbutton(f, text="Also 16 bit TIFF", variable=self.tiff16).grid(
             row=r, column=1, sticky="w")
@@ -81,6 +96,34 @@ class App(ttk.Frame):
         ttk.Entry(f, textvariable=self.start, width=6).grid(row=r, column=5)
         ttk.Checkbutton(f, text="Overwrite", variable=self.overwrite).grid(
             row=r, column=6, sticky="w")
+        r += 1
+        ttk.Checkbutton(f, text="16 bit (experimental)", variable=self.sixteen,
+                        command=lambda: self.tiff16.set(self.tiff16.get() or self.sixteen.get())).grid(
+            row=r, column=0, sticky="w")
+        ttk.Label(f, text="Focus").grid(row=r, column=1, sticky="e")
+        ttk.Entry(f, textvariable=self.focus, width=7).grid(row=r, column=2, sticky="w")
+        ttk.Label(f, text="Resolution (dpi)").grid(row=r, column=3, sticky="e")
+        ttk.Entry(f, textvariable=self.resolution, width=7).grid(row=r, column=4, sticky="w")
+        r += 1
+        ttk.Checkbutton(f, text="Flip all frames (mirrored text)", variable=self.flip).grid(
+            row=r, column=3, columnspan=3, sticky="w")
+        ttk.Checkbutton(f, text="Calibrate at start and before the first scan",
+                        variable=self.calib).grid(row=r, column=0, columnspan=3, sticky="w")
+
+        menubar = tk.Menu(self.master)
+        self.scanner_menu = tk.Menu(menubar, tearoff=False)
+        self.scanner_menu.add_command(label="Upload firmware from file…",
+                                      command=self._firmware_file)
+        self.scanner_menu.add_command(label="Upload firmware from Minolta software folder…",
+                                      command=self._firmware_dir)
+        self.scanner_menu.add_command(label="Calibrate…", command=self._calibrate)
+        self.scanner_menu.add_command(label="Read raw calibration data (diagnostic)…",
+                                      command=self._calibrate_raw)
+        menubar.add_cascade(label="Scanner", menu=self.scanner_menu)
+        helpmenu = tk.Menu(menubar, tearoff=False)
+        helpmenu.add_command(label="Quick guide", command=self._show_guide)
+        menubar.add_cascade(label="Help", menu=helpmenu)
+        self.master.configure(menu=menubar)
 
         b = ttk.Frame(self)
         b.pack(fill="x", pady=6)
@@ -140,6 +183,9 @@ class App(ttk.Frame):
         for w in (self.btn_scan, self.btn_load):
             w.configure(state="disabled" if busy else "normal")
         self.btn_cancel.configure(state="normal" if busy else "disabled")
+        self.btn_refresh.configure(state="disabled" if busy else "normal")
+        for i in range(4):
+            self.scanner_menu.entryconfigure(i, state="disabled" if busy else "normal")
         self.btn_save.configure(
             state="normal" if (not busy and self.session.inputs) else "disabled")
         (self.progress.start if busy else self.progress.stop)()
@@ -168,12 +214,16 @@ class App(ttk.Frame):
         return scan_args(self.film.get(), self.frames.get(), self.quality.get(),
                          self.name.get(), self.start.get(), self.overwrite.get(),
                          self.keep_raw.get(), self.tiff16.get(),
-                         self.autofocus.get(), self.pnm_files)
+                         self.autofocus.get(), self.pnm_files, self.flip.get(),
+                         self.sixteen.get(), self.focus.get(), self.resolution.get())
 
     # -- actions ---------------------------------------------------------
     def _scan(self) -> None:
         self.pnm_files = []
-        self._acquire()
+        if self.calib.get() and not self.calibrated:
+            self._calibration_flow(self._acquire)
+        else:
+            self._acquire()
 
     def _load(self) -> None:
         files = filedialog.askopenfilenames(
@@ -185,38 +235,61 @@ class App(ttk.Frame):
 
     def _acquire(self) -> None:
         extra = self._extra_args()
+        out = Path(self.outdir.get()).expanduser()
+        for w in self.strip.winfo_children():
+            w.destroy()
+        self.photos = []
 
         def work() -> None:
-            self.session.acquire(extra, self._log, self.cancel.is_set)
+            self.session.acquire(extra, self._log, self.cancel.is_set, out,
+                                 on_preview=self._live_thumb)
             self._log("developing preview…")
             self.session.preview(self._log)
 
         self._run(work, self._show_thumbs)
+
+    def _add_cell(self, n: int, path: Path) -> None:
+        im = Image.open(path)
+        im.thumbnail((THUMB, THUMB))
+        ph = ImageTk.PhotoImage(im)
+        self.photos.append(ph)
+        cell = ttk.Frame(self.strip, padding=4)
+        cell.pack(side="left")
+        ttk.Label(cell, image=ph).pack()
+        ttk.Label(cell, text=f"Frame {n}").pack()
+        row = ttk.Frame(cell)
+        row.pack()
+        for text, deg in (("⟲", 270), ("⟳", 90), ("180°", 180)):
+            ttk.Button(row, text=text, width=4,
+                       command=lambda n=n, d=deg: self._rotate(n, d)).pack(side="left")
+        ttk.Button(row, text="⇋", width=3,
+                   command=lambda n=n: self._flip(n)).pack(side="left")
+
+    def _live_thumb(self, n: int) -> None:
+        """Called from the scan thread: show the frame as soon as it is scanned."""
+        path = self.session.previews[n]
+        self.q.put(lambda: (self._add_cell(n, path),
+                            self._append(f"frame {n} is ready to inspect (quick preview)")))
 
     def _show_thumbs(self) -> None:
         for w in self.strip.winfo_children():
             w.destroy()
         self.photos = []
         for n, path in self.session.previews.items():
-            im = Image.open(path)
-            im.thumbnail((THUMB, THUMB))
-            ph = ImageTk.PhotoImage(im)
-            self.photos.append(ph)
-            cell = ttk.Frame(self.strip, padding=4)
-            cell.pack(side="left")
-            ttk.Label(cell, image=ph).pack()
-            ttk.Label(cell, text=f"Frame {n}").pack()
-            row = ttk.Frame(cell)
-            row.pack()
-            for text, deg in (("⟲", 270), ("⟳", 90), ("180°", 180)):
-                ttk.Button(row, text=text, width=4,
-                           command=lambda n=n, d=deg: self._rotate(n, d)).pack(side="left")
-        self._append(f"{len(self.session.previews)} frame(s) ready — rotate if needed, then save.")
+            self._add_cell(n, path)
+        self._append(f"{len(self.session.previews)} frame(s) ready. Raw scans are already in "
+                     f"{Path(self.outdir.get()) / 'raw'}; rotate/flip if needed, then press Save JPEGs.")
 
     def _rotate(self, frame: int, degrees: int) -> None:
         if self.busy:
             return
         self.session.rotate(frame, degrees)
+        self._redevelop()
+
+    def _flip(self, frame: int) -> None:
+        if self.busy:
+            return
+        self.session.flip(frame)
         self._redevelop()
 
     def _redevelop(self) -> None:
@@ -241,6 +314,92 @@ class App(ttk.Frame):
 
         self._run(work, lambda: None)
 
+    # -- scanner maintenance (filmscan.device) ---------------------------
+    def _firmware_file(self) -> None:
+        path = filedialog.askopenfilename(
+            title="DS_Dual3.BIN or a vendor file containing it")
+        if path:
+            self._upload_firmware(path)
+
+    def _firmware_dir(self) -> None:
+        path = filedialog.askdirectory(
+            title="Folder of the Minolta software (searched for DS_Dual3.BIN)")
+        if path:
+            self._upload_firmware(path)
+
+    def _upload_firmware(self, path: str) -> None:
+        self._run(lambda: device.upload_firmware(Path(path), self._log, cancelled=self.cancel.is_set),
+                  lambda: self._append("firmware upload finished."))
+
+    def _show_guide(self) -> None:
+        win = tk.Toplevel(self.master)
+        win.title(GUIDE_TITLE)
+        text = tk.Text(win, width=80, height=28, wrap="word")
+        text.insert("1.0", GUIDE)
+        text.configure(state="disabled")
+        text.pack(fill="both", expand=True)
+        ttk.Button(win, text="Close", command=win.destroy).pack(pady=6)
+
+    def _ask_remove_holder(self) -> str:
+        """'go', 'skip' or 'cancel'."""
+        ans = messagebox.askyesnocancel(
+            CAL_REMOVE_TITLE,
+            CAL_REMOVE_TEXT + "\n\nYes: calibrate.  No: skip calibration.  Cancel: stop.")
+        return "cancel" if ans is None else "go" if ans else "skip"
+
+    def _tell_insert_holder(self) -> None:
+        messagebox.showinfo(CAL_REMOVE_TITLE, CAL_INSERT_TEXT)
+
+    def _calibrate(self) -> None:
+        self._calibration_flow(lambda: None)
+
+    def _calibrate_raw(self) -> None:
+        """Diagnostic: the libusb helper that reads and prints the raw data."""
+        self._calibration_flow(lambda: None, raw=True)
+
+    def _calibration_flow(self, then: Callable[[], None], raw: bool = False) -> None:
+        """Ask to remove the holder, read the calibration data, ask to insert
+        the holder again; then call `then`."""
+        ans = self._ask_remove_holder()
+        if ans == "cancel":
+            return
+        if ans == "skip":
+            self.calibrated = True
+            self._append("calibration skipped")
+            then()
+            return
+
+        def done() -> None:
+            self.calibrated = True
+            self._append("calibration data read.")
+            self._tell_insert_holder()
+            self.q.put(then)   # after the busy flag has been cleared
+
+        if raw:
+            work = lambda: device.read_calibration(self._log, cancelled=self.cancel.is_set)  # noqa: E731
+        else:
+            work = lambda: run_backend_calibration(self._log, self.cancel.is_set)  # noqa: E731
+        self._run(work, done)
+
+    def _refresh_device(self, then: Callable[[], None] = lambda: None) -> None:
+        self.scanner.set("looking for the scanner …")
+        result: list[str] = []
+
+        def done() -> None:
+            self.scanner.set(result[0])
+            self._append(f"scanner: {result[0]}")
+            self.q.put(then)
+
+        self._run(lambda: result.append(find_scanner()), done)
+
+    def startup_check(self) -> None:
+        """Called once after the window is shown."""
+        def calibrate() -> None:
+            if self.calib.get() and not self.calibrated and not self.busy:
+                self._calibration_flow(lambda: None)
+
+        self._refresh_device(calibrate)
+
     def _close(self) -> None:
         self.session.close()
         self.master.destroy()
@@ -249,7 +408,8 @@ class App(ttk.Frame):
 def main(argv: list[str] | None = None) -> int:
     root = tk.Tk()
     root.title("filmscan — Minolta Dimage Scan Dual III")
-    App(root)
+    app = App(root)
+    root.after(300, app.startup_check)
     root.mainloop()
     return 0
 

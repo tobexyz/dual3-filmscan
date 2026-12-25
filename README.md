@@ -35,7 +35,7 @@ holder), then the film holder inserted. Check that `scanimage -L` lists the
 scanner.
 
 ```sh
-# scan 6 frames of a colour negative strip at 2820 dpi, autofocus on
+# scan 6 frames of a colour negative strip at 2820 dpi (8 bit, autofocus on)
 filmscan scan out/ --frames 6 --name roll01
 
 # keep the raw 16 bit scans for re-developing later
@@ -49,7 +49,7 @@ filmscan scan out/ --film slide
 filmscan scan out/ --dry-run
 
 # develop existing raw scans (no scanner needed), e.g. from scanimage
-scanimage --format=pnm --mode Color --depth 16 --resolution 2820 --frame 3 > t0.pnm
+scanimage --format=pnm --mode "16bit Color" --resolution 2820 --frame 3 > t0.pnm
 filmscan scan out/ --from-pnm t0.pnm
 ```
 
@@ -74,7 +74,7 @@ Film types (`--film`): `color-neg` (default), `bw-neg`, `slide`. Orientation
 is manual: all frames get the fixed 90 degree clockwise turn that the holder
 needs; add `--rotate 180` for all frames or `--rotate-frame 3:90` for one.
 
-A frame that fails to scan is reported and skipped; the others continue.
+The scanner is given `--pause` seconds (default 10) between frames; `scanimage -L` is not run between frames. A frame that fails because the scanner is still busy (open or I/O error) is retried `--retries` times (default 4) after 5, 10, 20, 40 s (`--retry-wait`); the device is detected again only if its name looks stale. A frame that still fails is reported and skipped; the others continue.
 `filmscan scan --help` lists all options.
 
 ## GUI
@@ -95,19 +95,61 @@ frame with the rotate buttons (the preview is re-developed), then **Save
 JPEGs**. Qt shows a large preview of the selected frame plus a thumbnail strip; both
 GUIs have the same features. The GUI calls the same code as the command line (`filmscan/session.py`
 on top of `cli.run_scan` and `pipeline.develop_strip`), so results are
-identical to `filmscan scan` with the same options. Cancel stops after the
+identical to `filmscan scan` with the same options. Every scanned frame is written to `<output folder>/raw/<prefix>_<nn>.pnm` right after it is scanned (so nothing is lost if a later frame fails or the program ends); the raw files are deleted again after **Save JPEGs** only when *Keep raw scans* is unticked. The JPEGs themselves are only written by **Save JPEGs**. Cancel stops after the
 current frame. Changing film type or quality after scanning re-develops the
 raw scans on the next rotate/save, without scanning again.
 
+### Using a separately installed SANE
+
+`$FILMSCAN_SCANIMAGE` and `$FILMSCAN_DEVICE` set the defaults of `--scanimage`
+and `--device`. Without a device, a run asks `scanimage -L` once (cached; the GUI's *Refresh* asks again) and takes the
+Minolta (else the first `avision:` device), because the USB number changes
+after each power cycle; the GUI shows the detected device (*Refresh* looks
+again). The firmware and calibration helpers find the scanner by USB id and
+need no device name (also for the GUI, which starts the same code). The environment
+is passed on to `scanimage` (except `SANE_DEBUG_*`, so that errors stay readable; set `FILMSCAN_SANE_DEBUG=1` to keep them; the full output of a failed scan is in `~/.cache/filmscan/last-scan.log`), so `SANE_CONFIG_DIR` and `LD_LIBRARY_PATH` work as
+usual.
+
+## Scanner maintenance: firmware and calibration data
+
+The Dual III keeps no firmware when it is switched off. After power-on it
+answers every command with sense 80/02 ("cover open") until the vendor
+firmware is uploaded; the unit then boots for about 30 s. filmscan can do this
+itself (the helper tools come from the `dual-iii` branch of
+`tobexyz/sane-backend-dual3`, where they are no longer kept):
+
+```sh
+filmscan firmware /path/to/Minolta/software     # or DS_Dual3.BIN, or a vendor file containing it
+filmscan firmware --force DS_Dual3.BIN          # upload even if the unit does not ask for it
+filmscan calibrate [--save PREFIX]              # read dark/white calibration data (empty holder)
+```
+
+The calibration the GUI asks for is the backend's own: with an empty holder, opening the device with `scanimage --help` makes the avision backend calibrate the Dual III; with the holder still inserted it skips this and filmscan says so. `Scanner > Read raw calibration data` (and `filmscan calibrate`) is the diagnostic libusb helper; do not run it right before a scan. Every scanimage call is logged with its exact command line, stderr is streamed live into the log window, and a scan that exceeds `--timeout` (default 900 s per frame) is killed with a clear error. The GUI asks for a calibration at start and before the first scan of a session (remove the holder, calibrate, insert the holder; it can be skipped or switched off with the checkbox), and **Help > Quick guide** shows the whole procedure. Use the **Scanner** menu: *Upload firmware from file…*, *Upload
+firmware from Minolta software folder…* and *Read calibration data…*. The
+firmware file is searched by its MD5 (`4ff77c4a…`, 47900 bytes) and sent
+unmodified; the firmware itself is vendor software and is not part of this
+repository. `calibrate` is a read-only diagnostic: it reads the dark and white
+data of the empty scanner, prints statistics and optionally saves the raw data.
+The scanner calibrates itself during a scan; nothing is written to it.
+
+Both use two small C programs (`filmscan/helpers/`) that talk to the scanner
+over USB with libusb-1.0. They are compiled on first use into
+`~/.cache/filmscan/`, which needs `gcc`, `pkg-config` and the libusb headers
+(Debian/Ubuntu: `sudo apt install gcc pkg-config libusb-1.0-0-dev`), and
+permission for the USB device (udev rule or root). Close `scanimage`/`saned`
+first, as only one program can use the scanner.
+
 ## What is untested
 
-Everything that needs the scanner (the GUI's *Scan strip* button included; the
+Everything that needs the scanner (firmware upload and calibration reading included, only compiled and run against a missing scanner; the GUI's *Scan strip* button; the
 GUIs were only exercised with raw PNM files, headless: Qt with
 `QT_QPA_PLATFORM=offscreen`, Tk under a virtual X server):
 
 * `scanimage` option names and values (`--frame` is assumed to count from 1,
-  `--autofocus=yes`, `--depth 16`), whether the backend accepts 16 bit at
-  2820 dpi (`--depth auto` falls back to 8 bit if the error mentions depth),
+  `--autofocus=yes` and `--focus N`, autofocus is on by default (`--no-autofocus` turns it off); the bit depth is chosen with `--mode`: `16bit Color`, or
+  `Color` for 8 bit, since the backend has no `--depth`), whether the backend
+  accepts 16 bit at 2820 dpi (`--depth auto` falls back to the 8 bit mode if the
+  error mentions the mode),
   the time and timeout per frame (default 900 s), and behaviour after the last
   frame.
 * The film base estimate on real film (see `docs/pipeline.md`): it assumes the

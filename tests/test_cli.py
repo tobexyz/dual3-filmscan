@@ -56,11 +56,13 @@ def test_parse_frames():
 
 
 def test_build_command():
-    cmd = build_command(ScanSettings(device="avision:libusb:001:004"), 3, 16)
+    cmd = build_command(ScanSettings(device="avision:libusb:001:004"), 3, 8)
     assert cmd == ["scanimage", "-d", "avision:libusb:001:004", "--format=pnm",
-                   "--mode", "Color", "--depth", "16", "--resolution", "2820",
-                   "--frame", "3", "--autofocus=yes"]
-    assert "--autofocus=yes" not in build_command(ScanSettings(autofocus=False), 1, 8)
+                   "--mode", "Color", "--resolution", "2820", "--frame", "3",
+                   "--autofocus=yes"]
+    cmd = build_command(ScanSettings(autofocus=True, focus=-24), 1, 16)
+    assert "--autofocus=yes" in cmd
+    assert cmd[cmd.index("--focus") + 1] == "-24" and "16bit Color" in cmd
 
 
 def test_dry_run_prints_commands(capsys, tmp_path):
@@ -69,19 +71,46 @@ def test_dry_run_prints_commands(capsys, tmp_path):
     assert out.count("scanimage") == 2 and "--frame 2" in out
 
 
+FAKE_OPTIONS = textwrap.dedent("""\
+    # A scanimage that knows exactly the option set of the avision Dual III
+    # backend (no --depth!) and prints backend debug noise when asked to.
+    import os, sys
+    a = sys.argv[1:]
+    if a == ["-L"]:
+        sys.stdout.write(os.environ.get("FAKE_L", ""))
+        sys.exit(0)
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "argv.log"), "a") as lg:
+        lg.write(" ".join(a) + "\\n")
+    modes = ["Color", "16bit Color"]
+    i = 0
+    seen = {}
+    while i < len(a):
+        o = a[i]
+        if o == "-d":
+            seen["device"] = a[i + 1]; i += 2
+        elif o == "--format=pnm" or o == "--autofocus=yes":
+            seen[o] = True; i += 1
+        elif o in ("--mode", "--resolution", "--frame", "--focus", "-l", "-t", "-x", "-y"):
+            seen[o] = a[i + 1]; i += 2
+        else:
+            sys.stderr.write("%s: unrecognized option '%s'\\n" % (sys.argv[0], o)); sys.exit(1)
+    if os.environ.get("SANE_DEBUG_AVISION"):
+        for n in range(300):
+            sys.stderr.write("[15:14:35.568784] [avision] debug line %d\\n" % n)
+    if seen.get("--mode") not in modes:
+        sys.stderr.write("scanimage: unknown value '%s' for --mode\\n" % seen.get("--mode")); sys.exit(1)
+    """)
+
+
 @pytest.fixture
 def fake_scanimage(tmp_path):
-    """A scanimage stand-in: refuses 16 bit, fails frame 2, else writes a PNM."""
+    """A strict scanimage stand-in: unknown options are an error; frame 2
+    fails; otherwise it writes a PNM (8 bit for Color, 16 bit otherwise)."""
     neg = tmp_path / "frame.pnm"
     write_pnm(neg, (scene_to_negative(make_scene()) * 255).astype(np.uint8)[:, :, :])
     script = tmp_path / "scanimage"
-    script.write_text(textwrap.dedent(f"""\
-        #!{sys.executable}
-        import sys
-        a = sys.argv[1:]
-        if "16" in a[a.index("--depth") + 1:a.index("--depth") + 2]:
-            sys.stderr.write("scanimage: depth: Invalid argument\\n"); sys.exit(1)
-        if a[a.index("--frame") + 1] == "2":
+    script.write_text(f"#!{sys.executable}\n" + FAKE_OPTIONS + textwrap.dedent(f"""\
+        if seen["--frame"] == "2":
             sys.stderr.write("scanimage: Error during device I/O\\n"); sys.exit(1)
         sys.stdout.buffer.write(open({str(neg)!r}, "rb").read())
         """))
@@ -97,7 +126,35 @@ def test_scan_mode_with_fake_scanner(fake_scanimage, tmp_path, capsys):
     assert sorted(p.name for p in out.glob("*.jpg")) == ["strip_01.jpg", "strip_03.jpg"]
     assert sorted(p.name for p in (out / "raw").glob("*.pnm")) == ["strip_01.pnm", "strip_03.pnm"]
     err = capsys.readouterr().err
-    assert "frame 2: FAILED" in err and "8 bit" in err   # 16 bit refused -> 8 bit
+    assert "frame 2: FAILED" in err and "Error during device I/O" in err
+    assert "unrecognized option" not in err
+
+
+def test_scan_error_is_short_and_debug_env_is_dropped(fake_scanimage, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("SANE_DEBUG_AVISION", "7")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    cli.main(["scan", str(tmp_path / "o"), "--frames", "2", "--scanimage", str(fake_scanimage)])
+    err = capsys.readouterr().err
+    assert "debug line" not in err and "Error during device I/O" in err
+    assert (tmp_path / "cache" / "filmscan" / "last-scan.log").is_file()
+
+
+def test_last_error_skips_debug_lines():
+    from filmscan.scan import last_error
+    text = "[15:14:35.5] [avision] x\nscanimage: unrecognized option '--depth'\n[15:14:36.1] [avision] y\n"
+    assert last_error(text) == "scanimage: unrecognized option '--depth'"
+
+
+def test_depth_falls_back_to_8bit_mode(tmp_path):
+    from filmscan.scan import ScanError, ScanSettings, scan_frame
+    only8 = tmp_path / "scanimage"
+    only8.write_text(f"#!{sys.executable}\n" + FAKE_OPTIONS.replace(
+        'modes = ["Color", "16bit Color"]', 'modes = ["Color"]') + 'sys.stdout.write("P5\\n1 1\\n255\\n\\x00")\n')
+    only8.chmod(only8.stat().st_mode | stat.S_IEXEC)
+    out = tmp_path / "f.pnm"
+    assert scan_frame(ScanSettings(scanimage=str(only8)), 1, out) == 8
+    with pytest.raises(ScanError, match="unknown value"):
+        scan_frame(ScanSettings(scanimage=str(only8), depth="16"), 1, out)
 
 
 def test_scan_without_scanimage(tmp_path):
@@ -142,3 +199,260 @@ def test_tiff16_grey(neg_frames, tmp_path):
 
 def test_default_jpeg_quality_is_95():
     assert cli.build_parser().parse_args(["scan", "x"]).quality == 95
+
+
+def test_scanimage_and_device_from_environment(monkeypatch):
+    monkeypatch.setenv("FILMSCAN_SCANIMAGE", "/opt/sane/bin/scanimage")
+    monkeypatch.setenv("FILMSCAN_DEVICE", "avision:libusb:001:030")
+    a = cli.build_parser().parse_args(["scan", "out"])
+    assert a.scanimage == "/opt/sane/bin/scanimage" and a.device == "avision:libusb:001:030"
+    a = cli.build_parser().parse_args(["scan", "out", "--device", "x"])
+    assert a.device == "x"
+
+
+LIST = ("device `net:host:avision:libusb:001:002' is a Network scanner\n"
+        "device `avision:libusb:001:007' is a HP ScanJet 5300\n"
+        "device `avision:libusb:001:031' is a MINOLTA FS-V3 film scanner\n")
+
+
+def test_pick_device():
+    from filmscan.scan import parse_device_list, pick_device
+    assert pick_device(parse_device_list(LIST)) == "avision:libusb:001:031"
+    only_hp = parse_device_list(LIST.splitlines()[1] + "\n")
+    assert pick_device(only_hp) == "avision:libusb:001:007"   # fallback: first avision
+    assert pick_device(parse_device_list("no scanners\n")) is None
+    assert pick_device(parse_device_list(
+        "device \u2018avision:libusb:002:003\u2019 is a Minolta Dual\n")) == "avision:libusb:002:003"
+
+
+def test_scan_detects_device_each_process(fake_scanimage, tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("FILMSCAN_DEVICE", raising=False)
+    monkeypatch.setenv("FAKE_L", LIST)
+    cli.main(["scan", str(tmp_path / "o"), "--frames", "1", "--scanimage", str(fake_scanimage)])
+    assert "scanner: avision:libusb:001:031" in capsys.readouterr().err
+    assert "-d avision:libusb:001:031 " in (tmp_path / "argv.log").read_text()
+    # a new process after a power cycle (the number differs) detects it again
+    from filmscan.scan import clear_device_cache
+    clear_device_cache()
+    monkeypatch.setenv("FAKE_L", LIST.replace("001:031", "001:044"))
+    cli.main(["scan", str(tmp_path / "o2"), "--frames", "1", "--scanimage", str(fake_scanimage)])
+    assert "-d avision:libusb:001:044 " in (tmp_path / "argv.log").read_text()
+
+
+def test_device_override_skips_detection(fake_scanimage, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_L", LIST)
+    cli.main(["scan", str(tmp_path / "o"), "--frames", "1", "--device", "avision:x",
+              "--scanimage", str(fake_scanimage)])
+    assert "-d avision:x " in (tmp_path / "argv.log").read_text()
+
+
+def test_no_scanner_listed_uses_default(fake_scanimage, tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("FILMSCAN_DEVICE", raising=False)
+    monkeypatch.setenv("FAKE_L", "")
+    cli.main(["scan", str(tmp_path / "o"), "--frames", "1", "--scanimage", str(fake_scanimage)])
+    assert "no avision scanner listed" in capsys.readouterr().err
+    assert "-d" not in (tmp_path / "argv.log").read_text().split()
+
+
+def _jpeg(path):
+    return np.asarray(Image.open(path)).astype(int)
+
+
+def test_flip_mirrors_left_right(neg_frames, tmp_path):
+    base = tmp_path / "a"
+    cli.main(["scan", str(base), "--from-pnm", *map(str, neg_frames)])
+    allf = tmp_path / "b"
+    cli.main(["scan", str(allf), "--flip", "--from-pnm", *map(str, neg_frames)])
+    one = tmp_path / "c"
+    cli.main(["scan", str(one), "--flip-frame", "2", "--from-pnm", *map(str, neg_frames)])
+    for i in (1, 2, 3):
+        n = f"strip_{i:02d}.jpg"
+        a = _jpeg(base / n)
+        assert not np.array_equal(a, a[:, ::-1])          # the test image is not symmetric
+        assert np.abs(_jpeg(allf / n) - a[:, ::-1]).mean() < 2
+        same = np.abs(_jpeg(one / n) - (a[:, ::-1] if i == 2 else a)).mean() < 2
+        assert same, i
+    # --flip with --flip-frame un-mirrors that frame
+    both = tmp_path / "d"
+    cli.main(["scan", str(both), "--flip", "--flip-frame", "1", "--from-pnm", *map(str, neg_frames)])
+    assert np.abs(_jpeg(both / "strip_01.jpg") - _jpeg(base / "strip_01.jpg")).mean() < 2
+
+
+def _script(tmp_path, name, body):
+    p = tmp_path / name
+    p.write_text(f"#!{sys.executable}\nimport sys, time\n" + textwrap.dedent(body))
+    p.chmod(p.stat().st_mode | stat.S_IEXEC)
+    return p
+
+
+def test_stderr_is_streamed_and_command_logged(tmp_path):
+    from filmscan.scan import ScanSettings, scan_frame
+    sc = _script(tmp_path, "scanimage", """
+        sys.stderr.write("progress 1\\n"); sys.stderr.flush()
+        sys.stdout.write("P5\\n1 1\\n255\\n\\x00")
+    """)
+    lines = []
+    scan_frame(ScanSettings(device="d", scanimage=str(sc)), 1, tmp_path / "o.pnm", lines.append)
+    assert lines[0].startswith("$ ") and "--mode Color" in lines[0] and "-d d" in lines[0]
+    assert "progress 1" in lines
+
+
+def test_hanging_scanimage_is_killed_with_clear_error(tmp_path):
+    import time
+    from filmscan.scan import ScanError, ScanSettings, scan_frame
+    sc = _script(tmp_path, "scanimage", """
+        sys.stderr.write("[scanimage] waiting\\n"); sys.stderr.flush()
+        time.sleep(60)
+    """)
+    t = time.monotonic()
+    with pytest.raises(ScanError, match="timed out after 1 s"):
+        scan_frame(ScanSettings(scanimage=str(sc), timeout=1), 1, tmp_path / "o.pnm")
+    assert time.monotonic() - t < 10
+    with pytest.raises(ScanError, match="cancelled"):
+        scan_frame(ScanSettings(scanimage=str(sc)), 1, tmp_path / "o.pnm", cancelled=lambda: True)
+
+
+def test_backend_calibration_via_help(tmp_path):
+    from filmscan.scan import ScanError, backend_calibrate
+    ok = _script(tmp_path, "ok", 'sys.stdout.write("usage")\n')
+    lines = []
+    backend_calibrate(str(ok), "avision:x", log=lines.append)
+    assert lines == [f"$ {ok} -d avision:x --help"]
+    held = _script(tmp_path, "held", """
+        sys.stderr.write("dual3_calibrate: a film holder is inserted: calibration skipped\\n")
+    """)
+    with pytest.raises(ScanError, match="holder is still inserted"):
+        backend_calibrate(str(held), None)
+    bad = _script(tmp_path, "bad", 'sys.stderr.write("Error during device I/O\\n"); sys.exit(1)\n')
+    with pytest.raises(ScanError, match="device I/O"):
+        backend_calibrate(str(bad), None)
+
+
+def test_defaults_are_8bit_with_autofocus(tmp_path, capsys):
+    cli.main(["scan", str(tmp_path), "--frames", "1", "--dry-run"])
+    out = capsys.readouterr().out
+    assert "--mode Color" in out and "--autofocus=yes" in out and "--focus" not in out
+    cli.main(["scan", str(tmp_path), "--frames", "1", "--dry-run", "--no-autofocus",
+              "--focus", "5", "--depth", "16"])
+    out = capsys.readouterr().out
+    assert "16bit Color" in out and "autofocus" not in out and "--focus 5" in out
+
+
+def test_gui_scan_args_defaults():
+    from filmscan.guicommon import scan_args
+    a = scan_args("Colour negative", "6", 95, "strip")
+    assert "--no-autofocus" not in a and a[a.index("--depth") + 1] == "8"
+    a = scan_args("Colour negative", "6", 95, "strip", autofocus=False, sixteen_bit=True,
+                  focus="-24", resolution="600")
+    assert "--no-autofocus" in a and a[a.index("--depth") + 1] == "16"
+    assert a[a.index("--focus") + 1] == "-24" and a[a.index("--resolution") + 1] == "600"
+
+
+def test_busy_scanner_is_retried_with_growing_waits(tmp_path, monkeypatch, capsys):
+    waits = []
+    monkeypatch.setattr(cli, "sleep_cancellable", lambda s, c=lambda: False: waits.append(s))
+    monkeypatch.delenv("FILMSCAN_DEVICE", raising=False)
+    monkeypatch.setenv("FAKE_L", LIST)
+    cnt = tmp_path / "count"
+    neg = tmp_path / "frame.pnm"
+    write_pnm(neg, (scene_to_negative(make_scene()) * 255).astype(np.uint8))
+    sc = _script(tmp_path, "scanimage", f"""
+        import os
+        if sys.argv[1:] == ["-L"]:
+            sys.stdout.write(os.environ["FAKE_L"]); sys.exit(0)
+        n = int(open({str(cnt)!r}).read()) if os.path.exists({str(cnt)!r}) else 0
+        open({str(cnt)!r}, "w").write(str(n + 1))
+        if n < 2:
+            sys.stderr.write("scanimage: open of device avision:libusb:001:045 failed: Error during device I/O\\\\n")
+            sys.exit(1)
+        sys.stdout.buffer.write(open({str(neg)!r}, "rb").read())
+    """)
+    rc = cli.main(["scan", str(tmp_path / "o"), "--frames", "2", "--scanimage", str(sc)])
+    err = capsys.readouterr().err
+    assert rc == 0 and len(list((tmp_path / "o").glob("*.jpg"))) == 2
+    assert err.count("scanner busy") == 2
+    assert waits == [5.0, 10.0, 10.0]     # two retry waits of frame 1, then the pause before frame 2
+    assert err.count("retry 1/4") == 1 and err.count("retry 2/4") == 1
+
+
+def test_retries_give_up_and_timeouts_are_not_retried(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_L", LIST)
+    sc = _script(tmp_path, "scanimage", """
+        import os
+        if sys.argv[1:] == ["-L"]:
+            sys.stdout.write(os.environ["FAKE_L"]); sys.exit(0)
+        sys.stderr.write("scanimage: open of device x failed: Error during device I/O\\\\n"); sys.exit(1)
+    """)
+    rc = cli.main(["scan", str(tmp_path / "o"), "--frames", "1", "--retries", "2",
+                   "--scanimage", str(sc)])
+    err = capsys.readouterr().err
+    assert rc == 1 and err.count("scanner busy") == 2 and "FAILED, skipped" in err
+    assert cli.RETRYABLE.search("scanimage timed out after 1 s (killed)") is None
+
+
+def test_16bit_scan_end_to_end(neg_frames, tmp_path, monkeypatch):
+    """--depth 16: scanimage gets --mode '16bit Color', its 16 bit PNM is read,
+    the result is saved as 8 bit JPEG and 16 bit TIFF."""
+    monkeypatch.setattr(cli, "sleep_cancellable", lambda *a, **k: None)
+    log = tmp_path / "argv.log"
+    sc = _script(tmp_path, "scanimage", f"""
+        a = sys.argv[1:]
+        open({str(log)!r}, "a").write(" ".join(a) + "\\\\n")
+        mode = a[a.index("--mode") + 1]
+        src = {str(neg_frames[0])!r} if mode == "16bit Color" else None
+        if src is None:
+            sys.stderr.write("8 bit requested\\\\n"); sys.exit(1)
+        sys.stdout.buffer.write(open(src, "rb").read())
+    """)
+    out = tmp_path / "o"
+    rc = cli.main(["scan", str(out), "--frames", "1", "--depth", "16", "--tiff16",
+                   "--scanimage", str(sc), "--device", "d"])
+    assert rc == 0
+    assert '--mode 16bit Color' in log.read_text()
+    tags, a = _read_tiff16(out / "strip_01.tif")
+    assert a.dtype == np.dtype("<u2") and a.max() > 255
+    assert Image.open(out / "strip_01.jpg").mode == "RGB"
+
+
+def test_gui_16bit_checkbox_gives_16bit_tiff_args():
+    from filmscan.guicommon import scan_args
+    a = scan_args("Colour negative", "1", 95, "s", tiff16=True, sixteen_bit=True)
+    parsed = cli.build_parser().parse_args(["scan", "x", *a])
+    assert parsed.depth == "16" and parsed.tiff16
+
+
+def test_scanimage_L_runs_once_and_is_cached(tmp_path, monkeypatch):
+    from filmscan import scan
+    cnt = tmp_path / "L.count"
+    sc = _script(tmp_path, "scanimage", f"""
+        open({str(cnt)!r}, "a").write("x")
+        sys.stdout.write("device `avision:libusb:001:031' is a MINOLTA FS-V3\\n")
+    """)
+    assert scan.detect_device(str(sc)) == "avision:libusb:001:031"
+    assert scan.detect_device(str(sc)) == "avision:libusb:001:031"
+    assert cnt.read_text() == "x"                       # second call: from the cache
+    scan.detect_device(str(sc), refresh=True)
+    assert cnt.read_text() == "xx"
+    scan.clear_device_cache()
+    scan.detect_device(str(sc))
+    assert cnt.read_text() == "xxx"
+
+
+def test_busy_retry_does_not_ask_scanimage_L_again(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("FILMSCAN_DEVICE", raising=False)
+    Lcnt, cnt = tmp_path / "L", tmp_path / "n"
+    neg = tmp_path / "frame.pnm"
+    write_pnm(neg, (scene_to_negative(make_scene()) * 255).astype(np.uint8))
+    sc = _script(tmp_path, "scanimage", f"""
+        import os
+        if sys.argv[1:] == ["-L"]:
+            open({str(Lcnt)!r}, "a").write("x")
+            sys.stdout.write("device `avision:libusb:001:031' is a MINOLTA FS-V3\\n"); sys.exit(0)
+        n = int(open({str(cnt)!r}).read()) if os.path.exists({str(cnt)!r}) else 0
+        open({str(cnt)!r}, "w").write(str(n + 1))
+        if n < 2:
+            sys.stderr.write("scanimage: open of device x failed: Error during device I/O\\n"); sys.exit(1)
+        sys.stdout.buffer.write(open({str(neg)!r}, "rb").read())
+    """)
+    assert cli.main(["scan", str(tmp_path / "o"), "--frames", "1", "--scanimage", str(sc)]) == 0
+    assert Lcnt.read_text() == "x"            # once at the start, not after the busy errors

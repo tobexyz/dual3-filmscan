@@ -2,15 +2,32 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
+import os
+import re
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 
-from . import __version__
+from . import __version__, device
 from .numbering import assign_numbers
 from .pipeline import DevelopOptions, develop_strip
-from .scan import ScanError, ScanSettings, build_command, scan_frame
+from .scan import ScanError, ScanSettings, build_command, detect_device, scan_frame
+
+
+# failures worth waiting for: the unit is still busy after the previous frame
+RETRYABLE = re.compile(r"open of device|device I/O|busy", re.I)
+
+
+STALE_DEVICE = re.compile(r"Invalid argument|No such|not found|Access denied", re.I)
+
+
+def sleep_cancellable(seconds: float, cancelled=lambda: False) -> None:
+    end = time.monotonic() + seconds
+    while time.monotonic() < end and not cancelled():
+        time.sleep(min(0.1, max(0.0, end - time.monotonic())))
 
 
 def parse_frames(spec: str) -> list[int]:
@@ -72,13 +89,28 @@ def build_parser() -> argparse.ArgumentParser:
     g = s.add_argument_group("scanning (needs the scanner)")
     g.add_argument("--frames", default="6", type=parse_frames,
                    help="N, or a list like 1-4 or 2,3,6 (default 6)")
-    g.add_argument("--device", help="SANE device name (default: scanimage's default)")
+    g.add_argument("--device", default=os.environ.get("FILMSCAN_DEVICE"),
+                   help="SANE device name (default: $FILMSCAN_DEVICE, else detected "
+                        "with `scanimage -L`: the Minolta, else the first avision device)")
     g.add_argument("--resolution", type=int, default=2820)
-    g.add_argument("--depth", choices=["auto", "16", "8"], default="auto",
-                   help="auto: 16 bit, 8 bit if the backend refuses 16 (default)")
-    g.add_argument("--no-autofocus", action="store_true")
+    g.add_argument("--depth", choices=["auto", "16", "8"], default="8",
+                   help="8: --mode Color (default); 16: --mode '16bit Color' (not verified "
+                        "on the Dual III yet); auto: 16 bit, 8 bit if the mode is refused")
+    g.add_argument("--autofocus", action=argparse.BooleanOptionalAction, default=True,
+                   help="pass --autofocus=yes to the backend (default on; "
+                        "--no-autofocus to turn it off)")
+    g.add_argument("--focus", type=int, metavar="N",
+                   help="manual focus value (--focus N of the backend)")
+    g.add_argument("--pause", type=float, default=10.0, metavar="S",
+                   help="seconds to wait between frames (default 10)")
+    g.add_argument("--retries", type=int, default=4, metavar="N",
+                   help="retries of a frame that fails because the scanner is busy "
+                        "(open/I-O error); waits retry-wait, 2x, 4x ... (default 4)")
+    g.add_argument("--retry-wait", type=float, default=5.0, metavar="S",
+                   help="first wait before a retry (default 5 s)")
     g.add_argument("--timeout", type=float, default=900.0, help="seconds per frame")
-    g.add_argument("--scanimage", default="scanimage", help="path of scanimage")
+    g.add_argument("--scanimage", default=os.environ.get("FILMSCAN_SCANIMAGE", "scanimage"),
+                   help="path of scanimage (default: $FILMSCAN_SCANIMAGE, else scanimage)")
     g.add_argument("--keep-raw", action="store_true",
                    help="keep the raw PNM scans in OUTDIR/raw")
     g.add_argument("--dry-run", action="store_true",
@@ -99,6 +131,12 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--rotate-frame", action="append", type=parse_rotate_frame,
                    default=[], metavar="N:DEG",
                    help="extra rotation of frame N, e.g. 3:180 (repeatable)")
+    d.add_argument("--flip", action="store_true",
+                   help="mirror all frames left-right (after rotating): use it "
+                        "when text in the picture is mirrored, i.e. the film "
+                        "lay the wrong way round")
+    d.add_argument("--flip-frame", action="append", type=int, default=[], metavar="N",
+                   help="toggle the mirroring of frame N (repeatable)")
     d.add_argument("--base", type=parse_base, metavar="R,G,B",
                    help="film base as raw 16 bit values instead of estimating it "
                         "(negatives only)")
@@ -121,16 +159,49 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--tiff16", action="store_true",
                    help="also write an uncompressed 16 bit TIFF per frame "
                         "(<name>_<nn>.tif; 16 bit grey for bw-neg)")
+
+    f = sub.add_parser("firmware", help="load the vendor firmware into the scanner after power-on",
+                       description="The Dual III has no firmware after power-on and reports "
+                                   "'cover open' (80/02) until it is uploaded. Takes about "
+                                   "30 s. Needs libusb-1.0 headers and a C compiler (the USB "
+                                   "helper is built on first use) and access to the USB device.")
+    f.add_argument("path", type=Path, help="DS_Dual3.BIN, a vendor file containing it, or a "
+                                           "directory of the Minolta software")
+    f.add_argument("--force", action="store_true",
+                   help="upload even if the scanner does not ask for a firmware")
+    f.add_argument("--save", type=Path, metavar="FILE",
+                   help="also keep the extracted, unmodified image")
+    c = sub.add_parser("calibrate", help="read the scanner's dark/white calibration data",
+                       description="Read-only diagnostic: reads the dark and white calibration "
+                                   "data of the empty scanner and prints statistics. Remove the "
+                                   "film holder first. Nothing is stored in the scanner.")
+    c.add_argument("--save", metavar="PREFIX",
+                   help="write PREFIX-dark.raw and PREFIX-white.raw")
     return p
 
 
 def run_scan(args: argparse.Namespace, rawdir: Path,
              log=lambda m: print(m, file=sys.stderr),
              cancelled=lambda: False,
-             numbers: dict[int, int] | None = None) -> list[tuple[int, Path]]:
-    settings = ScanSettings(args.device, args.resolution, args.depth,
-                            not args.no_autofocus, args.timeout, args.scanimage)
+             numbers: dict[int, int] | None = None,
+             on_frame=None) -> list[tuple[int, Path]]:
+    """Scan the frames of `args`. `on_frame(n, path)` is called right after
+    each successfully scanned frame (the GUI shows it at once)."""
+    device = args.device
+    if device is None and not args.dry_run:
+        try:
+            device = detect_device(args.scanimage)
+        except ScanError as exc:
+            log(f"scanner detection failed: {exc}")
+        else:
+            log(f"scanner: {device}" if device else
+                "no avision scanner listed by scanimage -L: using scanimage's default "
+                "(is it switched on, and the firmware loaded?)")
+    settings = ScanSettings(device, args.resolution, args.depth,
+                            args.autofocus, args.timeout,
+                            args.scanimage, args.focus)
     got: list[tuple[int, Path]] = []
+    first = True
     for n in args.frames:
         if cancelled():
             log("cancelled")
@@ -140,14 +211,40 @@ def run_scan(args: argparse.Namespace, rawdir: Path,
             depth = 8 if args.depth == "8" else 16
             print(" ".join(build_command(settings, n, depth)), f"> {out}")
             continue
+        if not first and args.pause > 0:
+            log(f"waiting {args.pause:g} s for the scanner to settle")
+            sleep_cancellable(args.pause, cancelled)
+        first = False
         log(f"frame {n}: scanning (autofocus + scan can take a minute or two)")
-        try:
-            depth = scan_frame(settings, n, out)
-        except ScanError as exc:
-            log(f"frame {n}: FAILED, skipped: {exc}")
+        depth = None
+        for attempt in range(args.retries + 1):
+            try:
+                depth = scan_frame(settings, n, out, log, cancelled)
+                break
+            except ScanError as exc:
+                if attempt >= args.retries or not RETRYABLE.search(str(exc)) or cancelled():
+                    log(f"frame {n}: FAILED, skipped: {exc}")
+                    break
+                wait = args.retry_wait * 2 ** attempt
+                log(f"frame {n}: scanner busy ({exc}); waiting {wait:g} s, "
+                    f"retry {attempt + 1}/{args.retries}")
+                sleep_cancellable(wait, cancelled)
+                # `scanimage -L` talks to the unit: only ask again when the device
+                # name itself looks stale (not for a plain busy/I-O error)
+                if args.device is None and STALE_DEVICE.search(str(exc)):
+                    try:
+                        dev = detect_device(args.scanimage, refresh=True)
+                    except ScanError:
+                        dev = None
+                    if dev and dev != settings.device:
+                        log(f"scanner: {dev}")
+                        settings = dataclasses.replace(settings, device=dev)
+        if depth is None:
             continue
-        log(f"frame {n}: ok ({depth} bit)")
+        log(f"frame {n}: ok ({depth} bit), raw scan: {out}")
         got.append((n, out))
+        if on_frame:
+            on_frame(n, out)
     return got
 
 
@@ -155,6 +252,7 @@ def develop_options(args: argparse.Namespace) -> DevelopOptions:
     """DevelopOptions from parsed `scan` arguments (shared with the GUI)."""
     return DevelopOptions(
         extra_rotation=args.rotate, frame_rotation=dict(args.rotate_frame),
+        flip=args.flip, frame_flip={n: not args.flip for n in args.flip_frame},
         base=args.base, base_pct=args.base_percentile, levels_scope=args.levels,
         low_pct=args.black_percentile, high_pct=args.white_percentile,
         target_mid=args.target_mid, auto_tone=(False if args.no_auto_tone else True if args.auto_tone else None),
@@ -165,6 +263,16 @@ def develop_options(args: argparse.Namespace) -> DevelopOptions:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     log = lambda m: print(m, file=sys.stderr)  # noqa: E731
+    if args.cmd in ("firmware", "calibrate"):
+        try:
+            if args.cmd == "firmware":
+                device.upload_firmware(args.path, log, args.force, args.save)
+            else:
+                device.read_calibration(log, args.save)
+        except (device.DeviceError, OSError) as exc:
+            log(f"error: {exc}")
+            return 1
+        return 0
     opt = develop_options(args)
 
     args.outdir.mkdir(parents=True, exist_ok=True)

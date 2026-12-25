@@ -43,3 +43,66 @@ def test_gui_loads_pnm_rotates_and_saves(root, neg_frames, tmp_path):
     app.outdir.set(str(tmp_path / "saved"))
     app._save()
     _pump(app, root, lambda: not app.busy and (tmp_path / "saved" / "strip_03.jpg").exists())
+
+
+def test_gui_scanner_menu(root, tmp_path, monkeypatch):
+    from tkinter import filedialog, messagebox
+    from filmscan import device
+    from filmscan.gui_tk import App
+    calls, errors = [], []
+    monkeypatch.setattr(device, "upload_firmware", lambda path, log, **kw: (
+        log("uploading"), calls.append(("fw", path))))
+    import filmscan.gui_tk as g
+    monkeypatch.setattr(g, "run_backend_calibration", lambda log, cancelled=None: (
+        log("dark ok"), calls.append(("cal",))))
+    monkeypatch.setattr(filedialog, "askopenfilename", lambda **kw: str(tmp_path / "f.bin"))
+    monkeypatch.setattr(filedialog, "askdirectory", lambda **kw: str(tmp_path))
+    answer = [None]   # askyesnocancel: None = cancel
+    monkeypatch.setattr(messagebox, "askyesnocancel", lambda *a, **kw: answer[0])
+    monkeypatch.setattr(messagebox, "showinfo", lambda *a, **kw: calls.append(("insert",)))
+    monkeypatch.setattr(messagebox, "showerror", lambda t, m: errors.append(m))
+    app = App(root)
+    app._firmware_file()
+    _pump(app, root, lambda: not app.busy and len(calls) == 1)
+    app._firmware_dir()
+    _pump(app, root, lambda: not app.busy and len(calls) == 2)
+    app._calibrate()                    # declined
+    assert not app.busy and len(calls) == 2
+    answer[0] = True
+    app._calibrate()
+    _pump(app, root, lambda: not app.busy and len(calls) == 4)
+    assert calls[2:] == [("cal",), ("insert",)] and app.calibrated
+    assert not errors and calls[1] == ("fw", tmp_path)
+
+
+def test_gui_calibration_before_first_scan(root, monkeypatch):
+    from tkinter import messagebox
+    import filmscan.gui_tk as g
+    from filmscan.gui_tk import App
+    order = []
+    monkeypatch.setattr(g, "run_backend_calibration", lambda log, cancelled=None: order.append("cal"))
+    monkeypatch.setattr(messagebox, "showinfo", lambda *a, **kw: order.append("insert"))
+    answers = iter([None, True])
+    monkeypatch.setattr(messagebox, "askyesnocancel", lambda *a, **kw: next(answers))
+    app = App(root)
+    monkeypatch.setattr(app, "_acquire", lambda: order.append("scan"))
+    app._scan()
+    assert order == [] and not app.calibrated
+    app._scan()
+    _pump(app, root, lambda: order == ["cal", "insert", "scan"])
+    app._scan()
+    assert order[-1] == "scan" and order.count("cal") == 1
+
+
+def test_gui_startup_detects_scanner_then_calibrates(root, monkeypatch):
+    from tkinter import messagebox
+    import filmscan.gui_tk as g
+    order = []
+    monkeypatch.setattr(g, "find_scanner", lambda: order.append("find") or "avision:libusb:001:031")
+    monkeypatch.setattr(g, "run_backend_calibration", lambda log, cancelled=None: order.append("cal"))
+    monkeypatch.setattr(messagebox, "askyesnocancel", lambda *a, **kw: True)
+    monkeypatch.setattr(messagebox, "showinfo", lambda *a, **kw: order.append("insert"))
+    app = g.App(root)
+    app.startup_check()
+    _pump(app, root, lambda: order == ["find", "cal", "insert"] and not app.busy)
+    assert app.scanner.get() == "avision:libusb:001:031"

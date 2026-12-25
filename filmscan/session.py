@@ -31,16 +31,33 @@ class Session:
         self._tmp = Path(tempfile.mkdtemp(prefix="filmscan-gui-"))
         self.inputs: list[tuple[int, Path]] = []
         self.rotation: dict[int, int] = {}      # frame -> extra degrees cw
+        self.flipped: set[int] = set()          # frames whose mirroring is toggled
         self.args = None
         self.previews: dict[int, Path] = {}
+        # set when the raw scans are written straight into the output folder
+        self.raw_outdir: Path | None = None
+        self.numbers: dict[int, int] | None = None   # frame -> output number
 
     # -- acquiring -------------------------------------------------------
     def acquire(self, extra: list[str], log: Log = lambda m: None,
-                cancelled: Callable[[], bool] = lambda: False) -> None:
-        """Scan (or, with --from-pnm in `extra`, load) the raw frames."""
+                cancelled: Callable[[], bool] = lambda: False,
+                outdir: Path | None = None,
+                on_preview: Callable[[int], None] | None = None) -> None:
+        """Scan (or, with --from-pnm in `extra`, load) the raw frames.
+
+        With `outdir`, every scanned frame is written to `outdir/raw/` right
+        away (<prefix>_<nn>.pnm), so nothing is lost if a later frame fails or
+        the program ends; the numbers are fixed now and reused by save().
+
+        `on_preview(n)` is called after each scanned frame once a quick
+        preview of it (levels from that frame alone) is in `self.previews`;
+        the strip-consistent preview() replaces them when the run is over."""
         args = parse_scan_args(self._tmp / "unused", extra)
         self.args = args
+        self.raw_outdir = None
+        self.numbers = None
         self.rotation = {}
+        self.flipped = set()
         self.previews = {}
         if args.from_pnm:
             missing = [p for p in args.from_pnm if not p.is_file()]
@@ -48,10 +65,30 @@ class Session:
                 raise ValueError("not found: " + ", ".join(map(str, missing)))
             self.inputs = list(enumerate(args.from_pnm, start=1))
             return
-        rawdir = self._tmp / "raw"
-        shutil.rmtree(rawdir, ignore_errors=True)
-        rawdir.mkdir()
-        self.inputs = run_scan(args, rawdir, log, cancelled)
+        if outdir is not None:
+            outdir = Path(outdir).expanduser()
+            self.numbers = assign_numbers(args.frames, outdir, args.name, args.start,
+                                          args.overwrite)
+            rawdir = outdir / "raw"
+            rawdir.mkdir(parents=True, exist_ok=True)
+            self.raw_outdir = outdir
+        else:
+            rawdir = self._tmp / "raw"
+            shutil.rmtree(rawdir, ignore_errors=True)
+            rawdir.mkdir()
+        self.inputs = []
+
+        def frame_done(n: int, path: Path) -> None:
+            self.inputs.append((n, path))
+            try:
+                self.previews[n] = self.preview_frame(n, path)
+            except Exception as exc:   # a preview problem must not stop the scan
+                log(f"frame {n}: preview failed: {exc}")
+                return
+            if on_preview:
+                on_preview(n)
+
+        self.inputs = run_scan(args, rawdir, log, cancelled, self.numbers, frame_done)
         if not self.inputs:
             raise ValueError("no frame could be scanned")
 
@@ -66,6 +103,10 @@ class Session:
         opt.frame_rotation = {**opt.frame_rotation, **{
             n: (opt.frame_rotation.get(n, opt.extra_rotation) + d) % 360
             for n, d in self.rotation.items()}}
+        # effective mirroring: --flip, xor --flip-frame N, xor the GUI toggle
+        cli_toggled = set(opt.frame_flip)
+        opt.frame_flip = {n: opt.flip ^ (n in cli_toggled) ^ (n in self.flipped)
+                          for n, _ in self.inputs}
         if quality is not None:
             opt.quality = quality
         if tiff16 is not None:
@@ -81,22 +122,52 @@ class Session:
         self.previews = {n: f for (n, _), f in zip(self.inputs, files)}
         return self.previews
 
+    def preview_frame(self, n: int, path: Path) -> Path:
+        """Quick preview of a single frame (its own levels and film base)."""
+        pdir = self._tmp / "preview_live"
+        pdir.mkdir(exist_ok=True)
+        opt = self._options(PREVIEW_QUALITY, tiff16=False)
+        opt.levels_scope = "frame"
+        (f,) = develop_strip([(n, path)], pdir, "live", opt, lambda m: None, {n: n})
+        return f
+
     def rotate(self, frame: int, degrees: int) -> None:
         if degrees % 90 or frame not in dict(self.inputs):
             raise ValueError("bad rotation or frame")
         self.rotation[frame] = (self.rotation.get(frame, 0) + degrees) % 360
+
+    def flip(self, frame: int) -> None:
+        """Mirror (or un-mirror) one frame left-right."""
+        if frame not in dict(self.inputs):
+            raise ValueError("bad frame")
+        self.flipped ^= {frame}
 
     # -- saving ----------------------------------------------------------
     def save(self, outdir: Path, name: str | None = None,
              log: Log = lambda m: None) -> list[Path]:
         """Final develop with the chosen quality/TIFF/rotation into `outdir`."""
         prefix = name or self.args.name
-        numbers = assign_numbers([n for n, _ in self.inputs], outdir, prefix,
-                                 self.args.start, self.args.overwrite)
+        outdir = Path(outdir)
+        autosaved = (self.raw_outdir is not None and self.numbers is not None
+                     and outdir.resolve() == self.raw_outdir.resolve()
+                     and prefix == self.args.name)
+        if autosaved:   # numbers fixed at scan time, raws already in outdir/raw
+            numbers = {n: self.numbers[n] for n, _ in self.inputs}
+        else:
+            numbers = assign_numbers([n for n, _ in self.inputs], outdir, prefix,
+                                     self.args.start, self.args.overwrite)
         outdir.mkdir(parents=True, exist_ok=True)
         files = develop_strip(self.inputs, outdir, prefix,
                               self._options(None), log, numbers)
-        if self.args.keep_raw:
+        if autosaved:
+            if not self.args.keep_raw:      # raws were only a safety copy
+                for _, p in self.inputs:
+                    p.unlink(missing_ok=True)
+                try:
+                    (outdir / "raw").rmdir()
+                except OSError:
+                    pass
+        elif self.args.keep_raw:
             raw = outdir / "raw"
             raw.mkdir(exist_ok=True)
             for n, p in self.inputs:

@@ -60,3 +60,106 @@ def test_scan_path_with_fake_scanimage(session, tmp_path):
     # no scanner: a missing scanimage binary must raise a clear error
     with pytest.raises(ValueError):
         session.acquire(["--scanimage", str(tmp_path / "missing"), "--frames", "1"])
+
+
+def test_session_flip_toggle(session, neg_frames, tmp_path):
+    import numpy as np
+    from PIL import Image
+    session.acquire(["--from-pnm", *map(str, neg_frames), "--frames", "3"])
+    session.preview()
+    a = np.asarray(Image.open(session.previews[2])).astype(int)
+    session.flip(2)
+    session.preview()
+    b = np.asarray(Image.open(session.previews[2])).astype(int)
+    assert np.abs(b - a[:, ::-1]).mean() < 2 and not np.array_equal(a, b)
+    session.flip(2)                       # toggled back
+    session.preview()
+    assert np.array_equal(np.asarray(Image.open(session.previews[2])).astype(int), a)
+    # with --flip given, the toggle un-mirrors
+    session.set_options(["--flip", "--from-pnm", *map(str, neg_frames)])
+    session.flip(1)
+    session.preview()
+    c = np.asarray(Image.open(session.previews[1])).astype(int)
+    session.flip(1)
+    session.preview()
+    d = np.asarray(Image.open(session.previews[1])).astype(int)
+    assert np.abs(c - d[:, ::-1]).mean() < 2
+    with pytest.raises(ValueError):
+        session.flip(9)
+
+
+def test_scanned_frames_are_saved_raw_immediately(session, tmp_path):
+    from test_cli import fake_scanimage  # noqa: F401  (fixture function reused below)
+    import test_cli
+    # frame 2 of the fake scanner fails; frames 1 and 3 must be on disk at once
+    neg = tmp_path / "frame.pnm"
+    from filmscan.pnm import write_pnm
+    from conftest import make_scene, scene_to_negative
+    write_pnm(neg, (scene_to_negative(make_scene()) * 255).astype(np.uint8))
+    import stat, sys, textwrap
+    sc = tmp_path / "scanimage"
+    sc.write_text(f"#!{sys.executable}\n" + test_cli.FAKE_OPTIONS + textwrap.dedent(f"""\
+        if seen["--frame"] == "2":
+            sys.stderr.write("scanimage: Error during device I/O\\\\n"); sys.exit(1)
+        sys.stdout.buffer.write(open({str(neg)!r}, "rb").read())
+        """))
+    sc.chmod(sc.stat().st_mode | stat.S_IEXEC)
+    out = tmp_path / "out"
+    extra = ["--frames", "3", "--name", "roll", "--scanimage", str(sc), "--retries", "0",
+             "--keep-raw"]
+    session.acquire(extra, outdir=out)
+    assert sorted(p.name for p in (out / "raw").glob("*.pnm")) == ["roll_01.pnm", "roll_03.pnm"]
+    assert not list(out.glob("*.jpg"))                 # developing is a separate, later step
+    session.preview()
+    assert sorted(session.previews) == [1, 3]
+    files = session.save(out, "roll")
+    assert sorted(f.name for f in files) == ["roll_01.jpg", "roll_03.jpg"]   # same numbers as the raws
+    assert (out / "raw" / "roll_03.pnm").exists()      # kept
+    # a second strip continues the numbering
+    session.acquire(["--frames", "1", "--name", "roll", "--scanimage", str(sc), "--keep-raw"],
+                    outdir=out)
+    assert (out / "raw" / "roll_04.pnm").exists()
+
+
+def test_raw_autosave_is_removed_after_save_without_keep_raw(session, tmp_path):
+    import stat, sys, test_cli
+    from filmscan.pnm import write_pnm
+    from conftest import make_scene, scene_to_negative
+    neg = tmp_path / "frame.pnm"
+    write_pnm(neg, (scene_to_negative(make_scene()) * 255).astype(np.uint8))
+    sc = tmp_path / "scanimage"
+    sc.write_text(f"#!{sys.executable}\n" + test_cli.FAKE_OPTIONS
+                  + f"sys.stdout.buffer.write(open({str(neg)!r}, 'rb').read())\n")
+    sc.chmod(sc.stat().st_mode | stat.S_IEXEC)
+    out = tmp_path / "out"
+    session.acquire(["--frames", "2", "--scanimage", str(sc)], outdir=out)
+    assert len(list((out / "raw").glob("*.pnm"))) == 2    # safe even before saving
+    session.preview()
+    session.save(out)
+    assert sorted(p.name for p in out.glob("*.jpg")) == ["strip_01.jpg", "strip_02.jpg"]
+    assert not (out / "raw").exists()
+
+
+def test_each_frame_is_previewed_right_after_it_is_scanned(session, tmp_path):
+    import stat, sys, test_cli
+    from filmscan.pnm import write_pnm
+    from conftest import make_scene, scene_to_negative
+    neg = tmp_path / "frame.pnm"
+    write_pnm(neg, (scene_to_negative(make_scene()) * 255).astype(np.uint8))
+    sc = tmp_path / "scanimage"
+    sc.write_text(f"#!{sys.executable}\n" + test_cli.FAKE_OPTIONS
+                  + f"sys.stdout.buffer.write(open({str(neg)!r}, 'rb').read())\n")
+    sc.chmod(sc.stat().st_mode | stat.S_IEXEC)
+    seen = []
+
+    def on_preview(n):
+        # at this moment only frames 1..n exist: the preview is there before the next scan starts
+        seen.append((n, sorted(session.previews), session.previews[n].is_file(),
+                     Image.open(session.previews[n]).size))
+
+    session.acquire(["--frames", "3", "--scanimage", str(sc), "--pause", "0"],
+                    outdir=tmp_path / "o", on_preview=on_preview)
+    assert [s[:3] for s in seen] == [(1, [1], True), (2, [1, 2], True), (3, [1, 2, 3], True)]
+    assert seen[0][3] == (96, 64)     # developed (the synthetic raw is not pre-rotated)
+    session.preview()                 # the strip-consistent preview replaces the quick ones
+    assert sorted(session.previews) == [1, 2, 3]
