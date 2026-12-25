@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
     QSizePolicy, QSpinBox, QSplitter, QVBoxLayout, QWidget)
 
+from . import device
 from .guicommon import FILMS, scan_args
 from .session import Session
 
@@ -191,6 +192,12 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
         self.statusBar().showMessage("Ready.")
 
+        menu = self.menuBar().addMenu("&Scanner")
+        self.scanner_actions = [
+            menu.addAction("Upload firmware from file…", self._firmware_file),
+            menu.addAction("Upload firmware from Minolta software folder…", self._firmware_dir),
+            menu.addAction("Read calibration data…", self._calibrate)]
+
         self.worker = Worker()
         self.worker.log.connect(self._append)
         self.worker.failed.connect(self._error)
@@ -216,6 +223,8 @@ class MainWindow(QMainWindow):
         self.busy = busy
         for w in (self.btn_scan, self.btn_load):
             w.setEnabled(not busy)
+        for a in self.scanner_actions:
+            a.setEnabled(not busy)
         self.btn_cancel.setEnabled(busy)
         self.btn_save.setEnabled(not busy and bool(self.session.inputs))
         for b in self.rot_btns:
@@ -323,6 +332,35 @@ class MainWindow(QMainWindow):
             sig.emit(f"saved {len(files)} JPEG(s) to {out}")
 
         self._run(work, lambda: None)
+
+    # -- scanner maintenance (filmscan.device) ---------------------------
+    def _firmware_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "DS_Dual3.BIN or a vendor file containing it", "", "All files (*)")
+        if path:
+            self._upload_firmware(path)
+
+    def _firmware_dir(self) -> None:
+        path = QFileDialog.getExistingDirectory(
+            self, "Folder of the Minolta software (searched for DS_Dual3.BIN)")
+        if path:
+            self._upload_firmware(path)
+
+    def _upload_firmware(self, path: str) -> None:
+        sig = self.worker.log
+        self._run(lambda: device.upload_firmware(Path(path), sig.emit, cancelled=self.cancel.is_set),
+                  lambda: self._append("firmware upload finished."))
+
+    def _calibrate(self) -> None:
+        ok = QMessageBox.question(
+            self, "Read calibration data",
+            "Remove the film holder first: the calibration data is read without film.\n"
+            "Nothing is stored in the scanner. Continue?")
+        if ok != QMessageBox.Yes:
+            return
+        sig = self.worker.log
+        self._run(lambda: device.read_calibration(sig.emit, cancelled=self.cancel.is_set),
+                  lambda: self._append("calibration data read."))
 
     def closeEvent(self, ev) -> None:  # noqa: N802
         self.session.close()

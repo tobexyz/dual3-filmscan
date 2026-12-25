@@ -82,3 +82,38 @@ def test_launcher_prefers_qt_and_falls_back(monkeypatch):
                         if n.endswith("gui_qt") or n == "PySide6" else real(n, *a, **k))
     assert gui.main([]) == 0 and called[-1] == "tk"
     assert gui.main(["--qt"]) == 2
+
+
+def test_qt_scanner_menu(qapp, tmp_path, monkeypatch):
+    from filmscan import device
+    from filmscan.gui_qt import MainWindow
+    from PySide6.QtWidgets import QFileDialog
+    errors, calls = [], []
+    monkeypatch.setattr(QMessageBox, "critical", lambda *a: errors.append(a[-1]))
+    monkeypatch.setattr(device, "upload_firmware", lambda path, log, **kw: (
+        log("uploading"), calls.append(("fw", path))))
+    monkeypatch.setattr(device, "read_calibration", lambda log, **kw: (
+        log("dark ok"), calls.append(("cal",))))
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: (str(tmp_path / "f.bin"), ""))
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *a: str(tmp_path))
+    answer = [QMessageBox.No]
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: answer[0])
+    w = MainWindow()
+    w._firmware_file()
+    assert all(not a.isEnabled() for a in w.scanner_actions)   # busy
+    pump(qapp, lambda: not w.busy)
+    w._firmware_dir()
+    pump(qapp, lambda: not w.busy and len(calls) == 2)
+    w._calibrate()                      # declined: nothing runs
+    assert not w.busy and len(calls) == 2
+    answer[0] = QMessageBox.Yes
+    w._calibrate()
+    pump(qapp, lambda: not w.busy and len(calls) == 3)
+    assert not errors and calls[0] == ("fw", tmp_path / "f.bin") and calls[1] == ("fw", tmp_path)
+    assert "dark ok" in w.log.toPlainText()
+    monkeypatch.setattr(device, "read_calibration", lambda log, **kw: (_ for _ in ()).throw(
+        device.DeviceError("no scanner")))
+    w._calibrate()
+    pump(qapp, lambda: errors)
+    assert errors == ["no scanner"]
+    w.close()

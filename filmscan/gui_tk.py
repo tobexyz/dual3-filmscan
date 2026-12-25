@@ -16,6 +16,7 @@ from typing import Callable
 
 from PIL import Image, ImageTk
 
+from . import device
 from .guicommon import FILMS, scan_args
 from .session import Session
 
@@ -82,6 +83,16 @@ class App(ttk.Frame):
         ttk.Checkbutton(f, text="Overwrite", variable=self.overwrite).grid(
             row=r, column=6, sticky="w")
 
+        menubar = tk.Menu(self.master)
+        self.scanner_menu = tk.Menu(menubar, tearoff=False)
+        self.scanner_menu.add_command(label="Upload firmware from file…",
+                                      command=self._firmware_file)
+        self.scanner_menu.add_command(label="Upload firmware from Minolta software folder…",
+                                      command=self._firmware_dir)
+        self.scanner_menu.add_command(label="Read calibration data…", command=self._calibrate)
+        menubar.add_cascade(label="Scanner", menu=self.scanner_menu)
+        self.master.configure(menu=menubar)
+
         b = ttk.Frame(self)
         b.pack(fill="x", pady=6)
         self.btn_scan = ttk.Button(b, text="Scan strip", command=self._scan)
@@ -140,6 +151,8 @@ class App(ttk.Frame):
         for w in (self.btn_scan, self.btn_load):
             w.configure(state="disabled" if busy else "normal")
         self.btn_cancel.configure(state="normal" if busy else "disabled")
+        for i in range(3):
+            self.scanner_menu.entryconfigure(i, state="disabled" if busy else "normal")
         self.btn_save.configure(
             state="normal" if (not busy and self.session.inputs) else "disabled")
         (self.progress.start if busy else self.progress.stop)()
@@ -240,6 +253,32 @@ class App(ttk.Frame):
             self._log(f"saved {len(files)} JPEG(s) to {out}")
 
         self._run(work, lambda: None)
+
+    # -- scanner maintenance (filmscan.device) ---------------------------
+    def _firmware_file(self) -> None:
+        path = filedialog.askopenfilename(
+            title="DS_Dual3.BIN or a vendor file containing it")
+        if path:
+            self._upload_firmware(path)
+
+    def _firmware_dir(self) -> None:
+        path = filedialog.askdirectory(
+            title="Folder of the Minolta software (searched for DS_Dual3.BIN)")
+        if path:
+            self._upload_firmware(path)
+
+    def _upload_firmware(self, path: str) -> None:
+        self._run(lambda: device.upload_firmware(Path(path), self._log, cancelled=self.cancel.is_set),
+                  lambda: self._append("firmware upload finished."))
+
+    def _calibrate(self) -> None:
+        if not messagebox.askyesno(
+                "Read calibration data",
+                "Remove the film holder first: the calibration data is read without film.\n"
+                "Nothing is stored in the scanner. Continue?"):
+            return
+        self._run(lambda: device.read_calibration(self._log, cancelled=self.cancel.is_set),
+                  lambda: self._append("calibration data read."))
 
     def _close(self) -> None:
         self.session.close()

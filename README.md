@@ -99,9 +99,38 @@ identical to `filmscan scan` with the same options. Cancel stops after the
 current frame. Changing film type or quality after scanning re-develops the
 raw scans on the next rotate/save, without scanning again.
 
+## Scanner maintenance: firmware and calibration data
+
+The Dual III keeps no firmware when it is switched off. After power-on it
+answers every command with sense 80/02 ("cover open") until the vendor
+firmware is uploaded; the unit then boots for about 30 s. filmscan can do this
+itself (the helper tools come from the `dual-iii` branch of
+`tobexyz/sane-backend-dual3`, where they are no longer kept):
+
+```sh
+filmscan firmware /path/to/Minolta/software     # or DS_Dual3.BIN, or a vendor file containing it
+filmscan firmware --force DS_Dual3.BIN          # upload even if the unit does not ask for it
+filmscan calibrate [--save PREFIX]              # read dark/white calibration data (empty holder)
+```
+
+In the GUI use the **Scanner** menu: *Upload firmware from file…*, *Upload
+firmware from Minolta software folder…* and *Read calibration data…*. The
+firmware file is searched by its MD5 (`4ff77c4a…`, 47900 bytes) and sent
+unmodified; the firmware itself is vendor software and is not part of this
+repository. `calibrate` is a read-only diagnostic: it reads the dark and white
+data of the empty scanner, prints statistics and optionally saves the raw data.
+The scanner calibrates itself during a scan; nothing is written to it.
+
+Both use two small C programs (`filmscan/helpers/`) that talk to the scanner
+over USB with libusb-1.0. They are compiled on first use into
+`~/.cache/filmscan/`, which needs `gcc`, `pkg-config` and the libusb headers
+(Debian/Ubuntu: `sudo apt install gcc pkg-config libusb-1.0-0-dev`), and
+permission for the USB device (udev rule or root). Close `scanimage`/`saned`
+first, as only one program can use the scanner.
+
 ## What is untested
 
-Everything that needs the scanner (the GUI's *Scan strip* button included; the
+Everything that needs the scanner (firmware upload and calibration reading included, only compiled and run against a missing scanner; the GUI's *Scan strip* button; the
 GUIs were only exercised with raw PNM files, headless: Qt with
 `QT_QPA_PLATFORM=offscreen`, Tk under a virtual X server):
 

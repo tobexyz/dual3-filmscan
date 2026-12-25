@@ -7,7 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from . import __version__
+from . import __version__, device
 from .numbering import assign_numbers
 from .pipeline import DevelopOptions, develop_strip
 from .scan import ScanError, ScanSettings, build_command, scan_frame
@@ -121,6 +121,24 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--tiff16", action="store_true",
                    help="also write an uncompressed 16 bit TIFF per frame "
                         "(<name>_<nn>.tif; 16 bit grey for bw-neg)")
+
+    f = sub.add_parser("firmware", help="load the vendor firmware into the scanner after power-on",
+                       description="The Dual III has no firmware after power-on and reports "
+                                   "'cover open' (80/02) until it is uploaded. Takes about "
+                                   "30 s. Needs libusb-1.0 headers and a C compiler (the USB "
+                                   "helper is built on first use) and access to the USB device.")
+    f.add_argument("path", type=Path, help="DS_Dual3.BIN, a vendor file containing it, or a "
+                                           "directory of the Minolta software")
+    f.add_argument("--force", action="store_true",
+                   help="upload even if the scanner does not ask for a firmware")
+    f.add_argument("--save", type=Path, metavar="FILE",
+                   help="also keep the extracted, unmodified image")
+    c = sub.add_parser("calibrate", help="read the scanner's dark/white calibration data",
+                       description="Read-only diagnostic: reads the dark and white calibration "
+                                   "data of the empty scanner and prints statistics. Remove the "
+                                   "film holder first. Nothing is stored in the scanner.")
+    c.add_argument("--save", metavar="PREFIX",
+                   help="write PREFIX-dark.raw and PREFIX-white.raw")
     return p
 
 
@@ -165,6 +183,16 @@ def develop_options(args: argparse.Namespace) -> DevelopOptions:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     log = lambda m: print(m, file=sys.stderr)  # noqa: E731
+    if args.cmd in ("firmware", "calibrate"):
+        try:
+            if args.cmd == "firmware":
+                device.upload_firmware(args.path, log, args.force, args.save)
+            else:
+                device.read_calibration(log, args.save)
+        except (device.DeviceError, OSError) as exc:
+            log(f"error: {exc}")
+            return 1
+        return 0
     opt = develop_options(args)
 
     args.outdir.mkdir(parents=True, exist_ok=True)
