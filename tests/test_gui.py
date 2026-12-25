@@ -129,7 +129,7 @@ def test_gui_keepalive_runs_after_calibration_until_the_scan(root, monkeypatch):
     app = g.App(root)
     monkeypatch.setattr(app.session, "acquire", lambda *a, **k: (_ for _ in ()).throw(ValueError("x")))
     app._calibrate()
-    _pump(app, root, lambda: not app.busy and events[:3] == ["cal", "start", "insert"])
+    _pump(app, root, lambda: not app.busy and events[:3] == ["cal", "insert", "start"])
     assert "stop" not in events[:3]
     app._acquire()
     assert events.index("stop") > events.index("start")

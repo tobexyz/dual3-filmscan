@@ -205,9 +205,65 @@ def test_qt_keepalive_runs_after_calibration_until_the_scan(qapp, monkeypatch):
     monkeypatch.setattr(w.session, "acquire", lambda *a, **k: (_ for _ in ()).throw(ValueError("stop")))
     monkeypatch.setattr(QMessageBox, "critical", lambda *a: None)
     w._calibrate()
-    pump(qapp, lambda: not w.busy and events[:3] == ["cal", "start", "insert"])
+    pump(qapp, lambda: not w.busy and events[:3] == ["cal", "insert", "start"])
     assert "stop" not in events                       # idles with the keep-alive running
     w._acquire()                                      # the scan starts: stop it first
     assert events.index("stop") > events.index("start")
     pump(qapp, lambda: not w.busy)
+    w.close()
+
+
+def test_qt_gui_flow_never_overlaps_scanimage_runs(qapp, tmp_path, monkeypatch):
+    """calibration -> holder in -> settle (keep-alive pings) -> scan: the activity log must
+    show strictly sequential scanimage runs, and no ping after the scan started."""
+    import re, stat, sys, textwrap, time
+    import filmscan.gui_qt as g
+    from filmscan import cli, scan
+    from filmscan.gui_qt import MainWindow
+    from filmscan.pnm import write_pnm
+    from conftest import make_scene, scene_to_negative
+    import numpy as np
+    neg = tmp_path / "frame.pnm"
+    write_pnm(neg, (scene_to_negative(make_scene()) * 255).astype(np.uint8))
+    sc = tmp_path / "scanimage"
+    sc.write_text(f"#!{sys.executable}\nimport sys, time\n" + textwrap.dedent(f"""\
+        a = sys.argv[1:]
+        if a == ["-L"]:
+            sys.stdout.write("device `avision:libusb:001:031' is a MINOLTA FS-V3\\n"); sys.exit(0)
+        time.sleep(0.2)
+        if a[-1] == "--help":
+            sys.stderr.write("[20:00:00.1] [avision] sane_open: early calibration for film scanner.\\n"); sys.exit(0)
+        sys.stdout.buffer.write(open({str(neg)!r}, "rb").read())
+        """))
+    sc.chmod(sc.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("FILMSCAN_SCANIMAGE", str(sc))
+    monkeypatch.delenv("FILMSCAN_DEVICE", raising=False)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setattr(scan, "KEEPALIVE_INTERVAL", 0.1)
+    monkeypatch.setattr(g, "SETTLE_SECONDS", 0.8)
+    monkeypatch.setattr(cli, "sleep_cancellable", lambda s, c=lambda: False: time.sleep(s))
+    monkeypatch.setattr(QMessageBox, "critical", lambda *a: None)
+    w = MainWindow()
+    w.outdir.setText(str(tmp_path / "out"))
+    w.frames.setText("1")
+    monkeypatch.setattr(w, "_ask_remove_holder", lambda: "go")
+    monkeypatch.setattr(w, "_tell_insert_holder", lambda: None)
+    w._refresh_device()
+    pump(qapp, lambda: not w.busy)
+    w._scan()
+    pump(qapp, lambda: not w.busy and w.thumbs.count() == 1, timeout=60)
+    log = (tmp_path / "cache" / "filmscan" / "activity.log").read_text().splitlines()
+    open_runs, last_ping_end, scan_start = 0, -1, None
+    for i, line in enumerate(log):
+        if re.search(r"start", line):
+            open_runs += 1
+            if "--frame 1" in line:
+                scan_start = i
+        elif re.search(r" end", line):
+            open_runs -= 1
+            if "keep-alive" in line:
+                last_ping_end = i
+        assert 0 <= open_runs <= 1, (i, line)
+    assert open_runs == 0 and scan_start is not None and last_ping_end < scan_start
+    assert any("keep-alive ping" in l for l in log)
     w.close()

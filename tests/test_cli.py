@@ -695,11 +695,13 @@ def test_keepalive_stop_waits_for_a_ping_in_flight(tmp_path):
     assert log.read_text().count("start") == log.read_text().count("end")
 
 
-def test_start_sequence_keeps_the_unit_awake_while_waiting(tmp_path, monkeypatch):
+def test_start_sequence_pings_only_after_the_holder_is_in(tmp_path, monkeypatch):
     import time
     from filmscan import scan
     monkeypatch.setattr(scan, "KEEPALIVE_INTERVAL", 0.1)
+    monkeypatch.setattr(cli, "sleep_cancellable", lambda s, c=lambda: False: time.sleep(s))
     monkeypatch.setenv("FAKE_L", LIST)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.delenv("FILMSCAN_DEVICE", raising=False)
     calls = tmp_path / "calls"
     sc = _script(tmp_path, "scanimage", f"""
@@ -715,14 +717,40 @@ def test_start_sequence_keeps_the_unit_awake_while_waiting(tmp_path, monkeypatch
 
     def ask(prompt):
         asked.append(prompt)
-        if len(asked) == 2:         # the user needs a moment to insert the holder
-            time.sleep(0.7)
+        with open(calls, "a") as fh:
+            fh.write(f"ASK{len(asked)}\n")
+        time.sleep(0.4)              # the holder is OUT / the user is busy: no pings meanwhile
 
     args = cli.build_parser().parse_args(["scan", str(tmp_path / "o"), "--scanimage", str(sc),
-                                          "--settle", "0"])
+                                          "--settle", "0.7"])
     cli.start_sequence(args, lambda m: None, ask)
-    after_calibration = calls.read_text().splitlines()[2:]      # -L, calibration --help, then pings
-    assert len(after_calibration) >= 3 and all(l.endswith("--help") for l in after_calibration)
-    n = len(calls.read_text().splitlines())
+    lines = calls.read_text().splitlines()
+    second_ask = lines.index("ASK2")
+    assert lines[:4] == ["ASK1", "-L", "-d avision:libusb:001:031 --help", "ASK2"]  # holder out, calibrate, holder in
+    pings = lines[second_ask + 1:]
+    assert len(pings) >= 3 and all(l.endswith("--help") for l in pings)       # pings while settling
+    n = len(lines)
     time.sleep(0.4)
-    assert len(calls.read_text().splitlines()) == n              # stopped before the scan starts
+    assert len(calls.read_text().splitlines()) == n                           # none after the sequence
+    act = (tmp_path / "cache" / "filmscan" / "activity.log").read_text()
+    assert act.count("ping 1 start") == 1 and "ping 1 end: exit 0" in act
+
+
+def test_activity_log_shows_that_runs_never_overlap(tmp_path, monkeypatch):
+    """Every scanimage run and ping is logged with start and end: check the pairs nest strictly."""
+    import re, time
+    from filmscan import scan
+    monkeypatch.setattr(scan, "KEEPALIVE_INTERVAL", 0.05)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    sc = _script(tmp_path, "scanimage", "time.sleep(0.15)\nsys.stdout.write('P5\\n1 1\\n255\\n\\x00')\n")
+    with scan.KeepAlive(str(sc), "d"):
+        time.sleep(0.5)
+    scan.scan_frame(scan.ScanSettings(scanimage=str(sc)), 1, tmp_path / "o.pnm")
+    open_runs = 0
+    for line in (tmp_path / "cache" / "filmscan" / "activity.log").read_text().splitlines():
+        if re.search(r"start|run start", line):
+            open_runs += 1
+        elif re.search(r" end|run end", line):
+            open_runs -= 1
+        assert 0 <= open_runs <= 1, line
+    assert open_runs == 0

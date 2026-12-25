@@ -83,6 +83,22 @@ def last_error(stderr: str) -> str:
     return (plain or lines or [""])[-1]
 
 
+def activity_path() -> Path:
+    return log_path().with_name("activity.log")
+
+
+def note_activity(text: str) -> None:
+    """Timestamped line in activity.log for every scanimage start/end (scans,
+    calibrations, keep-alive pings): shows whether two runs ever overlapped."""
+    try:
+        lp = activity_path()
+        lp.parent.mkdir(parents=True, exist_ok=True)
+        with lp.open("a") as fh:
+            fh.write(time.strftime("%H:%M:%S") + f".{int(time.time() * 1000) % 1000:03d} {text}\n")
+    except OSError:
+        pass
+
+
 def log_path() -> Path:
     base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
     return Path(base) / "filmscan" / "last-scan.log"
@@ -111,6 +127,7 @@ def run_streamed(cmd: list[str], stdout_path: Path | None, timeout: float,
     command line is logged first. The process is killed after `timeout`
     seconds or when `cancelled()` turns true."""
     log("$ " + " ".join(cmd))
+    note_activity("run start: " + " ".join(cmd))
     keep_debug = bool(os.environ.get("FILMSCAN_SANE_DEBUG"))
     env = scan_env()
     env.update(extra_env or {})
@@ -173,6 +190,7 @@ def run_streamed(cmd: list[str], stdout_path: Path | None, timeout: float,
         raise ScanError(f"{cmd[0]!r} not found: install sane-utils and the "
                         "Dual III backend") from exc
     log(f"scanimage exited with code {proc.returncode} after {time.monotonic() - started:.1f} s")
+    note_activity(f"run end: exit {proc.returncode} after {time.monotonic() - started:.1f} s")
     if reason:
         raise ScanError(reason)
     if proc.returncode != 0:   # the backend's last words, also the filtered debug lines
@@ -202,7 +220,13 @@ def scan_frame(s: ScanSettings, frame: int, out: Path,
         try:  # keep the full output for debugging
             lp = log_path()
             lp.parent.mkdir(parents=True, exist_ok=True)
-            lp.write_text(" ".join(cmd) + "\n" + err + "\n")
+            tail = ""
+            try:
+                tail = "\n".join(activity_path().read_text().splitlines()[-40:])
+            except OSError:
+                pass
+            lp.write_text(" ".join(cmd) + "\n" + err + "\n\n--- activity (scanimage runs and keep-alive pings) ---\n"
+                          + tail + "\n")
             last += f" (full output: {lp})"
         except OSError:
             pass
@@ -359,6 +383,7 @@ class KeepAlive:
         except OSError:
             return
         self.pings += 1
+        note_activity(f"keep-alive ping {self.pings} start (pid {proc.pid})")
         started = time.monotonic()
         stop_seen: float | None = None
         while proc.poll() is None:
@@ -371,3 +396,5 @@ class KeepAlive:
                 break
             time.sleep(0.05)
         proc.wait()
+        note_activity(f"keep-alive ping {self.pings} end: exit {proc.returncode} "
+                      f"after {time.monotonic() - started:.1f} s")

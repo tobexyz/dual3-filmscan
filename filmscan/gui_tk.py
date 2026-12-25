@@ -375,10 +375,12 @@ class App(ttk.Frame):
 
         def done() -> None:
             self.calibrated = True
-            if not raw:
-                self._start_keepalive()    # until the scan starts (max 10 min)
             self._append("calibration data read.")
             self._tell_insert_holder()
+            if not raw:
+                # only now: with the holder still out every ping would run a full
+                # empty-holder calibration (10 s). Runs until the scan starts (max 10 min).
+                self._start_keepalive()
             self.q.put(lambda: self._settle(then))   # after the busy flag has been cleared
 
         if raw:

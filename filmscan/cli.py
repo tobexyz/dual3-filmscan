@@ -282,9 +282,10 @@ def start_sequence(args: argparse.Namespace, log, ask=None) -> None:
     log(f"scanner: {device or 'default device'}")
     backend_calibrate(args.scanimage, device, log=log)
     log("calibration: OK")
-    # until the scan starts the unit must not fall asleep (waiting for the user, settling)
+    ask("Insert the film holder with the strip now, then press Enter ... ")
+    # From here (holder in: a ping is a short open, not a 10 s calibration) until the scan
+    # starts the unit must not fall asleep.
     with KeepAlive(args.scanimage, device, log=log):
-        ask("Insert the film holder with the strip now, then press Enter ... ")
         log(f"waiting {args.settle:g} s for the unit to settle")
         sleep_cancellable(args.settle)
 
