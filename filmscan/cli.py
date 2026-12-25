@@ -190,7 +190,7 @@ def run_scan(args: argparse.Namespace, rawdir: Path,
     device = args.device
     if device is None and not args.dry_run:
         try:
-            device = detect_device(args.scanimage)
+            device = detect_device(args.scanimage, log=log)
         except ScanError as exc:
             log(f"scanner detection failed: {exc}")
         else:
@@ -215,7 +215,7 @@ def run_scan(args: argparse.Namespace, rawdir: Path,
             log(f"waiting {args.pause:g} s for the scanner to settle")
             sleep_cancellable(args.pause, cancelled)
         first = False
-        log(f"frame {n}: scanning (autofocus + scan can take a minute or two)")
+        log(f"frame {n}: scanning (can take a minute or two)")
         depth = None
         for attempt in range(args.retries + 1):
             try:
@@ -274,6 +274,9 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         return 0
     opt = develop_options(args)
+    log(f"filmscan {__version__}: scan "
+        + (f"{len(args.from_pnm)} PNM file(s)" if args.from_pnm else f"frame(s) {args.frames}")
+        + f" -> {args.outdir}")
 
     args.outdir.mkdir(parents=True, exist_ok=True)
     tmp = None

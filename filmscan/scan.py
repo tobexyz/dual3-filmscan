@@ -140,7 +140,11 @@ def run_streamed(cmd: list[str], stdout_path: Path | None, timeout: float,
         t = threading.Thread(target=follow, daemon=True)
         t.start()
         deadline = started + timeout
+        beat = started + 15
         while proc.poll() is None:
+            if time.monotonic() > beat:
+                log(f"... scanimage still running ({time.monotonic() - started:.0f} s)")
+                beat += 15
             if cancelled():
                 reason = "cancelled"
             elif time.monotonic() > deadline:
@@ -239,7 +243,8 @@ def clear_device_cache() -> None:
 
 
 def detect_device(scanimage: str = "scanimage", timeout: float = 120.0,
-                  refresh: bool = False) -> str | None:
+                  refresh: bool = False,
+                  log: Callable[[str], None] = lambda m: None) -> str | None:
     """Ask `scanimage -L` which device to use (the USB number changes with
     every power cycle). None if no avision scanner is listed.
 
@@ -248,6 +253,8 @@ def detect_device(scanimage: str = "scanimage", timeout: float = 120.0,
     the calibration) do not talk to the unit again. `refresh=True` asks anew."""
     if not refresh and _device_cache.get(scanimage):
         return _device_cache[scanimage]
+    log(f"$ {scanimage} -L   (looking for the scanner, up to {timeout:.0f} s)")
+    started = time.monotonic()
     try:
         res = subprocess.run([scanimage, "-L"], capture_output=True, text=True,
                              timeout=timeout, check=False, env=scan_env(),
@@ -258,5 +265,6 @@ def detect_device(scanimage: str = "scanimage", timeout: float = 120.0,
     except subprocess.TimeoutExpired as exc:
         raise ScanError(f"scanimage -L timed out after {timeout:.0f} s") from exc
     dev = pick_device(parse_device_list(res.stdout))
+    log(f"scanimage -L finished after {time.monotonic() - started:.1f} s")
     _device_cache[scanimage] = dev
     return dev
