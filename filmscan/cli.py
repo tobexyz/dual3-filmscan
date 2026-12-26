@@ -242,8 +242,10 @@ def run_scan(args: argparse.Namespace, rawdir: Path,
     settings = ScanSettings(device, args.resolution, args.depth,
                             autofocus, args.timeout,
                             args.scanimage, args.focus)
-    if not args.dry_run and device and not args.no_holder_check:
+    if (not args.dry_run and device and not args.no_holder_check
+            and not os.environ.get("FILMSCAN_NO_HOLDER_CHECK")):
         # a scan without a holder hangs the unit (power cycle needed): look first
+        log("checking that a film holder is in the scanner (plain open) ...")
         state = holder_state(args.scanimage, device, log, cancelled)
         if state is False:
             raise ScanError("No film holder detected in the scanner: nothing was scanned. "

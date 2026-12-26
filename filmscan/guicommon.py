@@ -111,6 +111,8 @@ def check_holder(log, cancelled=lambda: False):
     import os
     from .scan import cached_device, holder_state
     scanimage = os.environ.get("FILMSCAN_SCANIMAGE", "scanimage")
+    if os.environ.get("FILMSCAN_NO_HOLDER_CHECK"):
+        return None
     return holder_state(scanimage, cached_device(scanimage), log, cancelled)
 
 

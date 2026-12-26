@@ -730,11 +730,11 @@ class MainWindow(QMainWindow):
         box.exec()
 
     def _calibrate(self) -> None:
-        self._calibration_flow(lambda: None)
+        self._calibration_flow(self._ready_hint)
 
     def _calibrate_raw(self) -> None:
         """Diagnostic: the libusb helper that reads and prints the raw data."""
-        self._calibration_flow(lambda: None, raw=True)
+        self._calibration_flow(self._ready_hint, raw=True)
 
     def _calibration_flow(self, then: Callable[[], None], raw: bool = False) -> None:
         self._stop_keepalive()
@@ -823,6 +823,10 @@ class MainWindow(QMainWindow):
         box.exec()
         return box.clickedButton() is retry
 
+    def _ready_hint(self) -> None:
+        self._append("Ready. Press 'Scan strip' to start the scan (the scanner is kept awake until "
+                     "then, at most 10 minutes; nothing scans by itself).")
+
     def _settle(self, then: Callable[[], None]) -> None:
         """Give the unit time after the holder was inserted (proven sequence)."""
         sig = self.worker.log
@@ -837,7 +841,7 @@ class MainWindow(QMainWindow):
         """Called once after the window is shown."""
         def calibrate() -> None:
             if self.calib_check.isChecked() and not self.calibrated and not self.busy:
-                self._calibration_flow(lambda: None)
+                self._calibration_flow(self._ready_hint)
 
         self._refresh_device(calibrate)
 

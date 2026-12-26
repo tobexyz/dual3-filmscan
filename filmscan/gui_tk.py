@@ -600,11 +600,11 @@ class App(ttk.Frame):
         self._run(work, done)
 
     def _calibrate(self) -> None:
-        self._calibration_flow(lambda: None)
+        self._calibration_flow(self._ready_hint)
 
     def _calibrate_raw(self) -> None:
         """Diagnostic: the libusb helper that reads and prints the raw data."""
-        self._calibration_flow(lambda: None, raw=True)
+        self._calibration_flow(self._ready_hint, raw=True)
 
     def _calibration_flow(self, then: Callable[[], None], raw: bool = False) -> None:
         self._stop_keepalive()
@@ -658,6 +658,10 @@ class App(ttk.Frame):
             ka.stop()
             self.keepalive = None
 
+    def _ready_hint(self) -> None:
+        self._append("Ready. Press 'Scan strip' to start the scan (the scanner is kept awake until "
+                     "then, at most 10 minutes; nothing scans by itself).")
+
     def _settle(self, then: Callable[[], None]) -> None:
         """Give the unit time after the holder was inserted (proven sequence)."""
         def work() -> None:
@@ -670,7 +674,7 @@ class App(ttk.Frame):
         """Called once after the window is shown."""
         def calibrate() -> None:
             if self.calib.get() and not self.calibrated and not self.busy:
-                self._calibration_flow(lambda: None)
+                self._calibration_flow(self._ready_hint)
 
         self._refresh_device(calibrate)
 

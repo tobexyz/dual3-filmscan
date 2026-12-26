@@ -437,3 +437,21 @@ def test_qt_no_holder_and_cancel_never_starts_the_keepalive(qapp, monkeypatch):
     pump(qapp, lambda: not w.busy)
     assert events == [] and ran == []                  # neither pings nor a scan
     w.close()
+
+
+def test_qt_menu_calibration_says_to_press_scan_next(qapp, monkeypatch):
+    import filmscan.gui_qt as g
+    from filmscan.gui_qt import MainWindow
+    monkeypatch.setattr(g, "make_keepalive", lambda log: type("K", (), {"start": lambda s: s, "stop": lambda s: None})())
+    monkeypatch.setattr(g, "run_backend_calibration", lambda log, cancelled=None: None)
+    monkeypatch.setattr(g, "check_holder", lambda log, cancelled=None: True)
+    monkeypatch.setattr(g, "SETTLE_SECONDS", 0)
+    w = MainWindow()
+    monkeypatch.setattr(w, "_ask_remove_holder", lambda: "go")
+    monkeypatch.setattr(w, "_tell_insert_holder", lambda: None)
+    started = []
+    monkeypatch.setattr(w, "_acquire", lambda: started.append(1))
+    w._calibrate()
+    pump(qapp, lambda: "nothing scans by itself" in w.log.toPlainText())
+    assert not started
+    w.close()
