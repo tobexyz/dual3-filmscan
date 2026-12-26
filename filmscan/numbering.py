@@ -2,15 +2,18 @@
 
 Frames are numbered by *output number* `<prefix>_<nn>.jpg`. With no explicit
 start number the next free number after the highest existing
-`<prefix>_<nn>.{jpg,tif,pnm}` in the output folder (and its `raw/` folder) is
-used, so a second strip continues the numbering of the first.
+`<prefix>_<nn>.{jpg,tif}` in the output folder is used, so a second strip
+continues the numbering of the first without gaps. Raw scans in `raw/` do not
+count: a raw whose pictures were deleted (a bad frame) would otherwise leave a
+gap; such a leftover raw is set aside (`park_orphan_raws`) instead of being
+overwritten.
 """
 from __future__ import annotations
 
 import re
 from pathlib import Path
 
-EXTENSIONS = ("jpg", "tif", "pnm")
+EXTENSIONS = ("jpg", "tif")
 
 
 def check_prefix(prefix: str) -> str:
@@ -22,13 +25,31 @@ def check_prefix(prefix: str) -> str:
 def existing_numbers(outdir: Path, prefix: str) -> set[int]:
     pat = re.compile(rf"^{re.escape(prefix)}_(\d+)\.({'|'.join(EXTENSIONS)})$")
     found: set[int] = set()
-    for d in (outdir, outdir / "raw"):
-        if d.is_dir():
-            for f in d.iterdir():
-                m = pat.match(f.name)
-                if m:
-                    found.add(int(m.group(1)))
+    if outdir.is_dir():
+        for f in outdir.iterdir():
+            m = pat.match(f.name)
+            if m:
+                found.add(int(m.group(1)))
     return found
+
+
+def park_orphan_raws(outdir: Path, prefix: str, numbers: dict[int, int]) -> list[Path]:
+    """Rename raw scans `raw/<prefix>_<nn>.pnm` that sit on numbers about to be used
+    (their pictures are gone) to `<prefix>_<nn>.unused.pnm`; nothing is lost and
+    nothing is overwritten. Returns the new paths."""
+    moved = []
+    raw = outdir / "raw"
+    for num in sorted(set(numbers.values())):
+        f = raw / f"{prefix}_{num:02d}.pnm"
+        if f.is_file():
+            target = raw / f"{prefix}_{num:02d}.unused.pnm"
+            i = 2
+            while target.exists():
+                target = raw / f"{prefix}_{num:02d}.unused{i}.pnm"
+                i += 1
+            f.rename(target)
+            moved.append(target)
+    return moved
 
 
 def assign_numbers(frames: list[int], outdir: Path, prefix: str,

@@ -960,3 +960,25 @@ def test_cancelled_scan_leaves_no_partial_raw_and_numbering_has_no_gap(tmp_path)
     names = sorted(p.name for p in out.glob("*.jpg"))
     assert names == ["strip_01.jpg", "strip_02.jpg"]          # 02 was free again: no gap
     s.close(); s2.close()
+
+
+def test_new_scan_fills_the_number_of_a_deleted_bad_frame(tmp_path):
+    from filmscan.session import Session
+    sc = _script(tmp_path, "scanimage", """\
+        a = sys.argv[1:]
+        if a == ["-L"]:
+            print("device `avision:libusb:001:031' is a MINOLTA FS-V3"); sys.exit(0)
+        sys.stdout.buffer.write(b"P6\\n16 16\\n255\\n" + bytes(range(256)) * 3)
+        """)
+    out = tmp_path / "o"
+    extra = ["--scanimage", str(sc), "--pause", "0", "--keep-raw", "--depth", "8",
+             "--no-autofocus", "--name", "roll"]
+    s = Session()
+    s.acquire(["--frames", "3", *extra], outdir=out)
+    for ext in ("jpg",):                         # the user throws the picture of frame 3 away
+        (out / f"roll_03.{ext}").unlink()
+    s.acquire(["--frames", "2", *extra], outdir=out)
+    assert sorted(p.name for p in out.glob("*.jpg")) == [f"roll_0{i}.jpg" for i in (1, 2, 3, 4)]
+    assert sorted(p.name for p in (out / "raw").iterdir()) == [
+        "roll_01.pnm", "roll_02.pnm", "roll_03.pnm", "roll_03.unused.pnm", "roll_04.pnm"]
+    s.close()

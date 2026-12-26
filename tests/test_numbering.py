@@ -18,8 +18,8 @@ def test_auto_continues_after_highest_and_ignores_other_prefix(tmp_path):
         (tmp_path / n).touch()
     (tmp_path / "raw").mkdir()
     (tmp_path / "raw" / "roll_09.pnm").touch()
-    assert existing_numbers(tmp_path, "roll") == {1, 7, 9}
-    assert assign_numbers([1, 2], tmp_path, "roll") == {1: 10, 2: 11}
+    assert existing_numbers(tmp_path, "roll") == {1, 7}      # a raw alone does not count
+    assert assign_numbers([1, 2], tmp_path, "roll") == {1: 8, 2: 9}
 
 
 def test_explicit_start_clash_refused_unless_overwrite(tmp_path):
@@ -84,3 +84,20 @@ def test_scan_mode_keep_raw_continues(fake_scanimage, tmp_path):
     assert cli.main(a) == 0 and cli.main(a) == 0
     assert names(out) == [f"r_{i:02d}.jpg" for i in range(1, 3)]
     assert names(out / "raw", "*.pnm") == [f"r_{i:02d}.pnm" for i in range(1, 3)]
+
+
+def test_numbers_have_no_gap_when_pictures_of_a_bad_frame_were_deleted(tmp_path):
+    from filmscan.numbering import park_orphan_raws
+    (tmp_path / "raw").mkdir()
+    for n in range(1, 9):
+        (tmp_path / "raw" / f"roll_{n:02d}.pnm").write_bytes(b"x")
+        if n != 8:                                   # the user deleted 08.jpg / 08.tif
+            (tmp_path / f"roll_{n:02d}.jpg").touch()
+            (tmp_path / f"roll_{n:02d}.tif").touch()
+    nums = assign_numbers([1, 2], tmp_path, "roll")
+    assert nums == {1: 8, 2: 9}                      # 07 + 1, no gap
+    moved = park_orphan_raws(tmp_path, "roll", nums)
+    assert [m.name for m in moved] == ["roll_08.unused.pnm"]
+    assert not (tmp_path / "raw" / "roll_08.pnm").exists() and moved[0].exists()
+    assert park_orphan_raws(tmp_path, "roll", nums) == []
+    assert existing_numbers(tmp_path, "roll") == set(range(1, 8))

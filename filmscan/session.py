@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Callable
 
 from .cli import build_parser, develop_options, run_scan, write_quick
-from .numbering import assign_numbers
+from .numbering import assign_numbers, park_orphan_raws
 from .pipeline import Adjust, DevelopOptions, develop_preview, develop_strip, load_rotated
 
 Log = Callable[[str], None]
@@ -79,6 +79,10 @@ class Session:
                                           args.overwrite)
             rawdir = outdir / "raw"
             rawdir.mkdir(parents=True, exist_ok=True)
+            for f in park_orphan_raws(outdir, args.name, self.numbers):
+                log(f"note: a raw scan without pictures was in the way, renamed to {f.name}")
+            log("file numbers: " + ", ".join(f"frame {k} -> {v:02d}"
+                                             for k, v in self.numbers.items()))
             self.raw_outdir = outdir
         else:
             rawdir = self._tmp / "raw"

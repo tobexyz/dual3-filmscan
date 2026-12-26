@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from . import __version__, device
-from .numbering import assign_numbers
+from .numbering import assign_numbers, park_orphan_raws
 from .pipeline import DevelopOptions, develop_strip
 from .scan import (IO_ERROR, KeepAlive, OPEN_FAILED, backend_calibrate, NOT_RESPONDING_HELP, ScanError, ScannerNotResponding,
                    ScanSettings, build_command, detect_device, scan_frame)
@@ -388,6 +388,10 @@ def main(argv: list[str] | None = None) -> int:
                    else args.frames)
         numbers = assign_numbers(planned, args.outdir, args.name, args.start,
                                  args.overwrite)
+        if not args.from_pnm and args.keep_raw:
+            for f in park_orphan_raws(args.outdir, args.name, numbers):
+                log(f"note: a raw scan without pictures was in the way, renamed to {f.name}")
+        log("file numbers: " + ", ".join(f"frame {k} -> {v:02d}" for k, v in numbers.items()))
         if args.from_pnm:
             missing = [p for p in args.from_pnm if not p.is_file()]
             if missing:
