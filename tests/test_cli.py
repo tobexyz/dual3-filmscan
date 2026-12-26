@@ -930,3 +930,33 @@ def test_dust_removes_realistic_sized_specks_and_a_hair_in_a_full_frame(tmp_path
         assert a[oy, ox, 0] > 240 and abs(int(b[oy, ox, 0]) - int(a[oy, ox + 3 * r, 0])) < 60, r
     assert a[701, h - 1 - 650, 0] > 240 and b[701, h - 1 - 650, 0] < 200           # the hair
     assert (a != b).any(axis=2).mean() < 0.06                                       # nothing else touched
+
+
+def test_cancelled_scan_leaves_no_partial_raw_and_numbering_has_no_gap(tmp_path):
+    import threading, time
+    from filmscan.session import Session
+    sc = _script(tmp_path, "scanimage", """\
+        a = sys.argv[1:]
+        if a == ["-L"]:
+            print("device `avision:libusb:001:031' is a MINOLTA FS-V3"); sys.exit(0)
+        sys.stdout.buffer.write(b"P6\\n16 16\\n255\\n" + bytes(range(256)) * 3)
+        sys.stdout.flush()
+        if a[a.index("--frame") + 1] == "2":
+            time.sleep(30)                       # hangs after a partial image
+        """)
+    out = tmp_path / "o"
+    stop = threading.Event()
+    threading.Timer(2.0, stop.set).start()
+    s = Session()
+    try:
+        s.acquire(["--frames", "3", "--scanimage", str(sc), "--pause", "0", "--keep-raw",
+                   "--depth", "8", "--no-autofocus"], cancelled=stop.is_set, outdir=out)
+    except ValueError:
+        pass
+    assert sorted(p.name for p in (out / "raw").glob("*.pnm")) == ["strip_01.pnm"]   # no partial 02
+    s2 = Session()
+    s2.acquire(["--frames", "1", "--scanimage", str(sc), "--pause", "0", "--keep-raw",
+                "--depth", "8", "--no-autofocus"], outdir=out)
+    names = sorted(p.name for p in out.glob("*.jpg"))
+    assert names == ["strip_01.jpg", "strip_02.jpg"]          # 02 was free again: no gap
+    s.close(); s2.close()

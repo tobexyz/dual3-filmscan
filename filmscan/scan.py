@@ -218,9 +218,13 @@ def scan_frame(s: ScanSettings, frame: int, out: Path,
     last = ""
     for i, depth in enumerate(depths):
         cmd = build_command(s, frame, depth)
-        res = run_streamed(cmd, out, s.timeout, log, cancelled,
-                           {"SANE_DEBUG_AVISION": scan_debug_level()}
-                           if scan_debug_level() != "0" else None)
+        try:
+            res = run_streamed(cmd, out, s.timeout, log, cancelled,
+                               {"SANE_DEBUG_AVISION": scan_debug_level()}
+                               if scan_debug_level() != "0" else None)
+        except ScanError:       # cancelled or timed out: no partial raw file may stay behind
+            out.unlink(missing_ok=True)   # (it would count as an existing number)
+            raise
         err = res.stderr.strip()
         if res.returncode == 0 and out.exists() and out.stat().st_size > 0:
             if info is not None and s.autofocus:
