@@ -214,7 +214,11 @@ class MainWindow(QMainWindow):
                  ("warmth", "Warmth (blue ↔ orange)", -100, 100, 0, 100),
                  ("tint", "Tint (magenta ↔ green)", -100, 100, 0, 100),
                  ("headroom", "Highlight headroom", 0, 50, 10, 100),
-                 ("dust", "Dust / scratch removal", 0, 100, 0, 100)]
+                 ("dust", "Dust / scratch removal", 0, 100, 0, 100),
+                 ("crop_l", "Crop left", 0, 45, 0, 100),
+                 ("crop_r", "Crop right", 0, 45, 0, 100),
+                 ("crop_t", "Crop top", 0, 45, 0, 100),
+                 ("crop_b", "Crop bottom", 0, 45, 0, 100)]
         self.adj_scale = {k: sc for k, _, _, _, _, sc in specs}
         self.adj_default = {k: d for k, _, _, _, d, _ in specs}
         self.adj_values: dict[str, QLabel] = {}
@@ -465,7 +469,8 @@ class MainWindow(QMainWindow):
                 "warmth": a.warmth, "tint": a.tint,
                 "headroom": a.headroom if a.headroom is not None
                 else self.adj_default["headroom"] / self.adj_scale["headroom"],
-                "dust": a.dust if a.dust is not None else 0.0}
+                "dust": a.dust if a.dust is not None else 0.0,
+                "crop_l": a.crop_l, "crop_r": a.crop_r, "crop_t": a.crop_t, "crop_b": a.crop_b}
         for k, s in self.adj_sliders.items():
             s.blockSignals(True)
             s.setValue(round(vals[k] * self.adj_scale[k]))

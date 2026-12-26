@@ -134,3 +134,35 @@ def test_gui_keepalive_runs_after_calibration_until_the_scan(root, monkeypatch):
     app._acquire()
     assert events.index("stop") > events.index("start")
     _pump(app, root, lambda: not app.busy)
+
+
+def test_gui_adjust_sliders_and_crop(root, neg_frames, tmp_path, monkeypatch):
+    from tkinter import messagebox
+    from PIL import Image
+    from filmscan.gui_tk import App
+    errors = []
+    monkeypatch.setattr(messagebox, "showerror", lambda t, m: errors.append(m))
+    app = App(root)
+    app.pnm_files = list(map(str, neg_frames))
+    app.frames.set("3")
+    app._acquire()
+    _pump(app, root, lambda: errors or (len(app.photos) == 3 and not app.busy))
+    assert not errors, errors
+    assert "disabled" in app.adj_scales[0].state()      # nothing selected yet
+    app._select_frame(2)
+    assert "disabled" not in str(app.adj_scales[0].state())
+    app.adj_vars["exposure"].set(-1.0)
+    app.adj_vars["crop_l"].set(0.25)
+    app._adjust_changed()
+    _pump(app, root, lambda: app._adj_job is None)
+    a = app.session.get_adjust(2)
+    assert a.exposure == -1.0 and a.crop_l == 0.25 and a.headroom is None and a.dust is None
+    assert app.session.get_adjust(1).neutral()
+    app._select_frame(1)
+    assert app.adj_vars["exposure"].get() == 0
+    app.outdir.set(str(tmp_path / "saved"))
+    app._save()
+    _pump(app, root, lambda: not app.busy and (tmp_path / "saved" / "strip_03.jpg").exists())
+    w2 = Image.open(tmp_path / "saved" / "strip_02.jpg").size[0]
+    w1 = Image.open(tmp_path / "saved" / "strip_01.jpg").size[0]
+    assert w2 < w1 * 0.8     # frame 2 cropped 25 % from the left

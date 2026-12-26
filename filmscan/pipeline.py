@@ -25,6 +25,10 @@ class Adjust:
     tint: float = 0.0          # -1 (magenta) .. 1 (green)
     headroom: float | None = None   # None: the global value
     dust: float | None = None       # dust/scratch removal 0..1, None: the global value
+    crop_l: float = 0.0             # crop fractions 0..0.45 of the finished (rotated) picture
+    crop_t: float = 0.0
+    crop_r: float = 0.0
+    crop_b: float = 0.0
 
     def neutral(self) -> bool:
         return self == Adjust()
@@ -94,6 +98,17 @@ def _frame_params(group, opt, n):
                                  auto_tone=opt.auto_tone)
 
 
+def apply_crop(x: np.ndarray, a: Adjust | None) -> np.ndarray:
+    if a is None or not (a.crop_l or a.crop_t or a.crop_r or a.crop_b):
+        return x
+    h, w = x.shape[:2]
+    l, r = int(w * a.crop_l), int(w * a.crop_r)
+    t, b = int(h * a.crop_t), int(h * a.crop_b)
+    if w - l - r < 16 or h - t - b < 16:
+        return x
+    return np.ascontiguousarray(x[t:h - b, l:w - r])
+
+
 def _dust(opt: "DevelopOptions", n: int) -> float:
     a = opt.frame_adjust.get(n)
     return a.dust if a and a.dust is not None else opt.dust
@@ -109,7 +124,8 @@ def develop_preview(img: np.ndarray, n: int, opt: "DevelopOptions") -> np.ndarra
     if opt.frame_flip.get(n, opt.flip):
         img = np.ascontiguousarray(img[:, ::-1])
     x = apply_adjust(imaging.develop_float(img, params), opt.exposure, opt.frame_adjust.get(n))
-    return imaging.to_uint8(imaging.remove_dust(x, _dust(opt, n), size=5))
+    x = imaging.remove_dust(x, _dust(opt, n), size=5)
+    return imaging.to_uint8(apply_crop(x, opt.frame_adjust.get(n)))
 
 
 def _srgb_icc() -> bytes | None:
@@ -224,6 +240,7 @@ def develop_strip(inputs: list[tuple[int, Path]], outdir: Path, prefix: str,
         x = imaging.develop_float(img, params)
         x = apply_adjust(x, opt.exposure, opt.frame_adjust.get(n))
         x = imaging.remove_dust(x, _dust(opt, n))
+        x = apply_crop(x, opt.frame_adjust.get(n))
         rgb = imaging.to_uint8(x)
         grey = opt.film == "bw-neg"
         if opt.tiff16:

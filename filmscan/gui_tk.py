@@ -18,9 +18,10 @@ from PIL import Image, ImageTk
 
 from . import cli as _cli
 from . import device
-from .guicommon import (CAL_INSERT_TEXT, CAL_REMOVE_TEXT, CAL_REMOVE_TITLE, FILMS,
+from .guicommon import (ADJUST_NULLABLE, ADJUST_SPECS, CAL_INSERT_TEXT, CAL_REMOVE_TEXT, CAL_REMOVE_TITLE, FILMS,
                         GUIDE, GUIDE_TITLE, SETTLE_SECONDS, find_scanner, make_keepalive, run_backend_calibration,
                         scan_args)
+from .pipeline import Adjust
 from .session import Session
 
 THUMB = 240
@@ -152,11 +153,114 @@ class App(ttk.Frame):
         self.strip.bind("<Configure>", lambda e: self.canvas.configure(
             scrollregion=self.canvas.bbox("all")))
 
+        self._build_adjust_panel()
+
         self.progress = ttk.Progressbar(self, mode="indeterminate")
         self.progress.pack(fill="x", pady=(6, 0))
         ttk.Label(self, textvariable=self.status).pack(fill="x")
         self.log = tk.Text(self, height=7, state="disabled")
         self.log.pack(fill="x")
+
+    # -- manual adjustments (sliders for the selected frame) ----------------
+    def _build_adjust_panel(self) -> None:
+        self.sel: int | None = None
+        self.cells: dict[int, ttk.Label] = {}
+        self.adj_title = tk.StringVar(value="Adjust frame: click a thumbnail to select it")
+        box = ttk.LabelFrame(self, padding=4)
+        box.configure(labelwidget=ttk.Label(box, textvariable=self.adj_title))
+        box.pack(fill="x", pady=4)
+        self.adj_vars: dict[str, tk.DoubleVar] = {}
+        self.adj_scales: list[ttk.Scale] = []
+        self.adj_spec = {k: (lo, hi, d, sc) for k, _, lo, hi, d, sc in ADJUST_SPECS}
+        for i, (key, label, lo, hi, dflt, sc) in enumerate(ADJUST_SPECS):
+            r, c = divmod(i, 2)
+            ttk.Label(box, text=label).grid(row=r, column=c * 3, sticky="w", padx=(0, 4))
+            var = tk.DoubleVar(value=dflt / sc)
+            s = ttk.Scale(box, from_=lo / sc, to=hi / sc, variable=var, length=170,
+                          command=lambda _v: self._adjust_changed())
+            s.bind("<Double-Button-1>", lambda _e, k=key: self._adjust_default(k))
+            s.grid(row=r, column=c * 3 + 1, padx=4)
+            val = ttk.Label(box, width=5, text=f"{dflt / sc:.2f}")
+            val.grid(row=r, column=c * 3 + 2, padx=(0, 12))
+            self.adj_vars[key] = var
+            self.adj_scales.append(s)
+            setattr(self, "_val_" + key, val)
+        btns = ttk.Frame(box)
+        btns.grid(row=(len(ADJUST_SPECS) + 1) // 2, column=0, columnspan=6, sticky="w", pady=4)
+        self.btn_adj_reset = ttk.Button(btns, text="Reset frame", command=self._adjust_reset)
+        self.btn_adj_all = ttk.Button(btns, text="Apply to all frames", command=self._adjust_all)
+        self.btn_adj_reset.pack(side="left")
+        self.btn_adj_all.pack(side="left", padx=6)
+        self._adj_job = None
+        self._set_adjust_enabled()
+
+    def _set_adjust_enabled(self) -> None:
+        on = not self.busy and self.sel is not None
+        for w in (*self.adj_scales, self.btn_adj_reset, self.btn_adj_all):
+            w.state(["!disabled"] if on else ["disabled"])
+
+    def _select_frame(self, n: int) -> None:
+        self.sel = n
+        self.adj_title.set(f"Adjust frame {n} (double-click a slider to reset it; Save JPEGs applies)")
+        a = self.session.get_adjust(n)
+        for key, var in self.adj_vars.items():
+            lo, hi, d, sc = self.adj_spec[key]
+            v = getattr(a, key)
+            var.set(d / sc if v is None else v)
+            getattr(self, "_val_" + key).configure(text=f"{var.get():.2f}")
+        for m, lab in self.cells.items():
+            lab.configure(relief="solid" if m == n else "flat", borderwidth=2 if m == n else 0)
+        self._set_adjust_enabled()
+
+    def _adjust_from_vars(self) -> Adjust:
+        v = {}
+        for key, var in self.adj_vars.items():
+            lo, hi, d, sc = self.adj_spec[key]
+            val = round(var.get() * sc) / sc
+            v[key] = None if key in ADJUST_NULLABLE and round(val * sc) == d else val
+        return Adjust(**v)
+
+    def _adjust_changed(self) -> None:
+        if self.busy or self.sel is None:
+            return
+        for key, var in self.adj_vars.items():
+            getattr(self, "_val_" + key).configure(text=f"{var.get():.2f}")
+        self.session.set_adjust(self.sel, self._adjust_from_vars())
+        if self._adj_job is not None:
+            self.after_cancel(self._adj_job)
+        self._adj_job = self.after(120, self._adjust_live)
+
+    def _adjust_live(self) -> None:
+        self._adj_job = None
+        n = self.sel
+        if self.busy or n is None or n not in self.cells:
+            return
+        im = Image.fromarray(self.session.adjusted_preview(n))
+        im.thumbnail((THUMB, THUMB))
+        ph = ImageTk.PhotoImage(im)
+        self.photos.append(ph)
+        self.cells[n].configure(image=ph)
+
+    def _adjust_default(self, key: str) -> None:
+        lo, hi, d, sc = self.adj_spec[key]
+        self.adj_vars[key].set(d / sc)
+        self._adjust_changed()
+
+    def _adjust_reset(self) -> None:
+        if self.sel is None or self.busy:
+            return
+        self.session.set_adjust(self.sel, Adjust())
+        self._select_frame(self.sel)
+        self._adjust_live()
+
+    def _adjust_all(self) -> None:
+        if self.sel is None or self.busy:
+            return
+        a = self.session.get_adjust(self.sel)
+        for m, _ in self.session.inputs:
+            self.session.set_adjust(m, a)
+        self._append("adjustments applied to all frames; Save JPEGs writes them")
+        self._redevelop()
 
     # -- helpers ---------------------------------------------------------
     def _browse(self) -> None:
@@ -192,6 +296,8 @@ class App(ttk.Frame):
             self.scanner_menu.entryconfigure(i, state="disabled" if busy else "normal")
         self.btn_save.configure(
             state="normal" if (not busy and self.session.inputs) else "disabled")
+        if hasattr(self, "adj_scales"):
+            self._set_adjust_enabled()
         (self.progress.start if busy else self.progress.stop)()
 
     def _run(self, work: Callable[[], None], done: Callable[[], None]) -> None:
@@ -244,6 +350,7 @@ class App(ttk.Frame):
         for w in self.strip.winfo_children():
             w.destroy()
         self.photos = []
+        self.cells = {}
 
         def work() -> None:
             self.session.acquire(extra, self._log, self.cancel.is_set, out,
@@ -260,7 +367,10 @@ class App(ttk.Frame):
         self.photos.append(ph)
         cell = ttk.Frame(self.strip, padding=4)
         cell.pack(side="left")
-        ttk.Label(cell, image=ph).pack()
+        lab = ttk.Label(cell, image=ph)
+        lab.pack()
+        lab.bind("<Button-1>", lambda _e, n=n: self._select_frame(n))
+        self.cells[n] = lab
         ttk.Label(cell, text=f"Frame {n}").pack()
         row = ttk.Frame(cell)
         row.pack()
@@ -280,8 +390,14 @@ class App(ttk.Frame):
         for w in self.strip.winfo_children():
             w.destroy()
         self.photos = []
+        self.cells = {}
         for n, path in self.session.previews.items():
             self._add_cell(n, path)
+        if self.sel in self.cells:
+            self._select_frame(self.sel)
+        else:
+            self.sel = None
+            self._set_adjust_enabled()
         self._append(f"{len(self.session.previews)} frame(s) ready. Raw scans are already in "
                      f"{Path(self.outdir.get()) / 'raw'}; rotate/flip if needed, then press Save JPEGs.")
         if self.session.problems:

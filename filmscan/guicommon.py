@@ -3,6 +3,20 @@ from __future__ import annotations
 
 SETTLE_SECONDS = 20   # wait after inserting the holder, as in the proven sequence
 
+# manual corrections per frame: key (an Adjust field), label, min, max, default, scale
+ADJUST_SPECS = [("exposure", "Exposure (EV)", -200, 200, 0, 100),
+                ("brightness", "Brightness", -100, 100, 0, 100),
+                ("contrast", "Contrast", -100, 100, 0, 100),
+                ("warmth", "Warmth (blue - orange)", -100, 100, 0, 100),
+                ("tint", "Tint (magenta - green)", -100, 100, 0, 100),
+                ("headroom", "Highlight headroom", 0, 50, 10, 100),
+                ("dust", "Dust / scratch removal", 0, 100, 0, 100),
+                ("crop_l", "Crop left", 0, 45, 0, 100),
+                ("crop_r", "Crop right", 0, 45, 0, 100),
+                ("crop_t", "Crop top", 0, 45, 0, 100),
+                ("crop_b", "Crop bottom", 0, 45, 0, 100)]
+ADJUST_NULLABLE = ("headroom", "dust")   # Adjust uses None for "the global value"
+
 FILMS = {"Colour negative": "color-neg", "B&W negative": "bw-neg", "Slide": "slide"}
 
 

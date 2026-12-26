@@ -309,3 +309,27 @@ def test_qt_adjust_sliders_change_preview_and_saved_file(qapp, neg_frames, tmp_p
     plain = np.asarray(Image.open(tmp_path / "o" / "roll_01.jpg")).mean()
     assert dark < plain      # frame 2 saved with its correction (frame 1 untouched)
     w.close()
+
+
+def test_qt_crop_sliders_shrink_the_saved_picture(qapp, neg_frames, tmp_path, monkeypatch):
+    from PIL import Image
+    from filmscan.gui_qt import MainWindow
+    w = MainWindow()
+    w.pnm_files = list(map(str, neg_frames))
+    w.frames.setText("3")
+    w.prefix.setText("roll")
+    w.outdir.setText(str(tmp_path / "o"))
+    w._acquire()
+    pump(qapp, lambda: w.thumbs.count() == 3 and not w.busy)
+    w.thumbs.setCurrentRow(1)
+    w.adj_sliders["crop_l"].setValue(25)
+    w.adj_sliders["crop_t"].setValue(10)
+    pump(qapp, lambda: not w._adj_timer.isActive())
+    a = w.session.get_adjust(2)
+    assert a.crop_l == 0.25 and a.crop_t == 0.10 and a.crop_r == 0
+    w._save()
+    pump(qapp, lambda: not w.busy and (tmp_path / "o" / "roll_02.jpg").exists())
+    s1 = Image.open(tmp_path / "o" / "roll_01.jpg").size
+    s2 = Image.open(tmp_path / "o" / "roll_02.jpg").size
+    assert s2[0] < s1[0] * 0.8 and s2[1] < s1[1] * 0.95
+    w.close()
