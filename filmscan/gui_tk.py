@@ -126,66 +126,87 @@ class App(ttk.Frame):
 
         f = ttk.LabelFrame(self, text="Settings", padding=6)
         f.pack(fill="x")
-        r = 0
-        ttk.Label(f, text="Scanner").grid(row=r, column=0, sticky="w")
-        ttk.Label(f, textvariable=self.scanner).grid(row=r, column=1, columnspan=4, sticky="w")
-        self.btn_refresh = ttk.Button(f, text="Refresh", command=self._refresh_device)
-        self.btn_refresh.grid(row=r, column=5, sticky="w")
-        r += 1
-        ttk.Label(f, text="Film").grid(row=r, column=0, sticky="w")
-        ttk.Combobox(f, textvariable=self.film, values=list(FILMS), state="readonly",
-                     width=16).grid(row=r, column=1, sticky="w")
-        ttk.Label(f, text="Frames (N, 1-4, 2,5)").grid(row=r, column=2, padx=(12, 0))
-        ttk.Entry(f, textvariable=self.frames, width=10).grid(row=r, column=3)
-        ttk.Label(f, text="JPEG quality").grid(row=r, column=4, padx=(12, 0))
-        ttk.Spinbox(f, from_=1, to=100, textvariable=self.quality,
-                    width=5).grid(row=r, column=5)
-        r += 1
-        ttk.Label(f, text="Output folder").grid(row=r, column=0, sticky="w")
-        ttk.Entry(f, textvariable=self.outdir, width=48).grid(
-            row=r, column=1, columnspan=3, sticky="we")
-        ttk.Button(f, text="Browse…", command=self._browse).grid(row=r, column=4)
-        ttk.Label(f, text="Prefix").grid(row=r, column=5, sticky="e")
-        ttk.Entry(f, textvariable=self.name, width=10).grid(row=r, column=6)
-        r += 1
-        ttk.Checkbutton(f, text="Keep raw scans (saved to <output>/raw right after each frame)", variable=self.keep_raw).grid(
-            row=r, column=0, sticky="w")
-        ttk.Checkbutton(f, text="Also 16 bit TIFF", variable=self.tiff16).grid(
-            row=r, column=1, sticky="w")
-        ttk.Checkbutton(f, text="Autofocus", variable=self.autofocus).grid(
-            row=r, column=2, sticky="w")
-        ttk.Label(f, text="First number (empty = continue)").grid(
-            row=r, column=3, columnspan=2, sticky="e")
-        ttk.Entry(f, textvariable=self.start, width=6).grid(row=r, column=5)
-        ttk.Checkbutton(f, text="Overwrite", variable=self.overwrite).grid(
-            row=r, column=6, sticky="w")
-        r += 1
-        ttk.Label(f, text="Single frame").grid(row=r, column=0, sticky="w")
-        ttk.Spinbox(f, from_=1, to=36, width=4, textvariable=self.single_frame).grid(
-            row=r, column=1, sticky="w")
-        ttk.Checkbutton(f, text="Replace the existing picture of that frame",
-                        variable=self.replace).grid(row=r, column=2, columnspan=4, sticky="w")
-        r += 1
-        ttk.Checkbutton(f, text="16 bit", variable=self.sixteen,
+        f.columnconfigure(0, weight=1)
+        f.columnconfigure(1, weight=1)
+
+        def box(title: str, row: int, col: int, span: int = 1) -> ttk.LabelFrame:
+            lf = ttk.LabelFrame(f, text=title, padding=6)
+            lf.grid(row=row, column=col, columnspan=span, sticky="nsew", padx=3, pady=3)
+            return lf
+
+        sc = box("Scanner", 0, 0, 2)
+        ttk.Label(sc, textvariable=self.scanner, wraplength=640, justify="left").pack(
+            side="left", fill="x", expand=True)
+        self.btn_calibrate = ttk.Button(sc, text="Calibrate scanner", command=self._calibrate)
+        self.btn_calibrate.pack(side="right")
+        self.btn_refresh = ttk.Button(sc, text="Refresh", command=self._refresh_device)
+        self.btn_refresh.pack(side="right", padx=4)
+
+        fl = box("Film", 1, 0)
+        ttk.Label(fl, text="Type").grid(row=0, column=0, sticky="w")
+        ttk.Combobox(fl, textvariable=self.film, values=list(FILMS), state="readonly",
+                     width=16).grid(row=0, column=1, sticky="w")
+        self.scan_mode = tk.StringVar(value="strip")
+        ttk.Radiobutton(fl, text="Whole strip", variable=self.scan_mode, value="strip",
+                        command=self._update_mode).grid(row=1, column=0, sticky="w")
+        self.frames_entry = ttk.Entry(fl, textvariable=self.frames, width=10)
+        self.frames_entry.grid(row=1, column=1, sticky="w")
+        ttk.Label(fl, text="frames (N, 1-4, 2,5)").grid(row=1, column=2, sticky="w", padx=4)
+        ttk.Radiobutton(fl, text="Single frame", variable=self.scan_mode, value="single",
+                        command=self._update_mode).grid(row=2, column=0, sticky="w")
+        self.single_entry = ttk.Spinbox(fl, from_=1, to=36, width=4, textvariable=self.single_frame,
+                                        command=self._update_mode)
+        self.single_entry.grid(row=2, column=1, sticky="w")
+        self.single_frame.trace_add("write", lambda *_: self._update_mode())
+
+        ou = box("Output", 1, 1)
+        ttk.Label(ou, text="Folder").grid(row=0, column=0, sticky="w")
+        ttk.Entry(ou, textvariable=self.outdir, width=34).grid(row=0, column=1, columnspan=2, sticky="we")
+        ttk.Button(ou, text="Browse…", command=self._browse).grid(row=0, column=3, padx=3)
+        ttk.Label(ou, text="Prefix").grid(row=1, column=0, sticky="w")
+        ttk.Entry(ou, textvariable=self.name, width=14).grid(row=1, column=1, sticky="w")
+        ttk.Label(ou, text="First number").grid(row=1, column=2, sticky="e")
+        ttk.Entry(ou, textvariable=self.start, width=6).grid(row=1, column=3, sticky="w")
+        ttk.Label(ou, text="JPEG quality").grid(row=2, column=0, sticky="w")
+        ttk.Spinbox(ou, from_=1, to=100, textvariable=self.quality, width=5).grid(
+            row=2, column=1, sticky="w")
+        ttk.Checkbutton(ou, text="Keep raw scans", variable=self.keep_raw).grid(
+            row=3, column=0, columnspan=2, sticky="w")
+        ttk.Checkbutton(ou, text="Also 16 bit TIFF", variable=self.tiff16).grid(
+            row=3, column=2, columnspan=2, sticky="w")
+
+        qu = box("Scan quality", 2, 0)
+        ttk.Label(qu, text="Resolution (dpi)").grid(row=0, column=0, sticky="w")
+        ttk.Entry(qu, textvariable=self.resolution, width=7).grid(row=0, column=1, sticky="w")
+        ttk.Checkbutton(qu, text="16 bit", variable=self.sixteen,
                         command=lambda: self.tiff16.set(self.tiff16.get() or self.sixteen.get())).grid(
-            row=r, column=0, sticky="w")
-        ttk.Label(f, text="Fixed focus").grid(row=r, column=1, sticky="e")
-        ttk.Entry(f, textvariable=self.focus, width=7).grid(row=r, column=2, sticky="w")
-        ttk.Label(f, text="Resolution (dpi)").grid(row=r, column=3, sticky="e")
-        ttk.Entry(f, textvariable=self.resolution, width=7).grid(row=r, column=4, sticky="w")
-        r += 1
-        ttk.Checkbutton(f, text="Mirror all frames horizontally", variable=self.flip).grid(
-            row=r, column=3, columnspan=3, sticky="w")
-        ttk.Checkbutton(f, text="Autofocus every frame", variable=self.autofocus_each).grid(
-            row=r, column=6, sticky="w")
-        ttk.Checkbutton(f, text="Offer to calibrate when Scan is pressed and the scanner is not calibrated yet",
-                        variable=self.calib).grid(row=r, column=0, columnspan=3, sticky="w")
-        r += 1
-        ttk.Checkbutton(f, text="Rotate all frames by 180° (the strip comes out upside down)",
-                        variable=self.rotate180).grid(row=r, column=0, columnspan=4, sticky="w")
-        ttk.Label(f, text="Dust removal (0 = off)").grid(row=r, column=4, columnspan=2, sticky="e")
-        ttk.Spinbox(f, from_=0.0, to=1.0, increment=0.1, width=5, format="%.2f",
-                    textvariable=self.dust_global).grid(row=r, column=6, sticky="w")
+            row=1, column=0, sticky="w")
+        ttk.Checkbutton(qu, text="Autofocus", variable=self.autofocus).grid(
+            row=1, column=1, sticky="w")
+        ttk.Checkbutton(qu, text="Autofocus every frame", variable=self.autofocus_each).grid(
+            row=2, column=0, columnspan=2, sticky="w")
+
+        dv = box("Development", 2, 1)
+        ttk.Checkbutton(dv, text="Rotate 180°", variable=self.rotate180).grid(
+            row=0, column=0, sticky="w")
+        ttk.Checkbutton(dv, text="Mirror", variable=self.flip).grid(row=0, column=1, sticky="w")
+        ttk.Label(dv, text="Dust removal").grid(row=1, column=0, sticky="w")
+        ttk.Spinbox(dv, from_=0.0, to=1.0, increment=0.1, width=5, format="%.2f",
+                    textvariable=self.dust_global).grid(row=1, column=1, sticky="w")
+
+        self.adv_open = tk.BooleanVar(value=False)
+        self.adv_button = ttk.Checkbutton(f, text="Advanced", variable=self.adv_open,
+                                          style="Toolbutton", command=self._toggle_advanced)
+        self.adv_button.grid(row=3, column=0, sticky="w", padx=3)
+        self.adv_frame = ttk.LabelFrame(f, text="Advanced", padding=6)
+        ttk.Label(self.adv_frame, text="Fixed focus").grid(row=0, column=0, sticky="w")
+        ttk.Entry(self.adv_frame, textvariable=self.focus, width=7).grid(row=0, column=1, sticky="w")
+        ttk.Checkbutton(self.adv_frame, text="Replace existing picture (single frame)",
+                        variable=self.replace).grid(row=1, column=0, columnspan=3, sticky="w")
+        ttk.Checkbutton(self.adv_frame, text="Allow overwriting files",
+                        variable=self.overwrite).grid(row=2, column=0, columnspan=3, sticky="w")
+        ttk.Checkbutton(self.adv_frame, text="Offer to calibrate before scanning",
+                        variable=self.calib).grid(row=3, column=0, columnspan=3, sticky="w")
 
         menubar = tk.Menu(self.master)
         self.scanner_menu = tk.Menu(menubar, tearoff=False)
@@ -206,10 +227,7 @@ class App(ttk.Frame):
         b.pack(fill="x", pady=6)
         self.btn_scan = ttk.Button(b, text="Scan strip", command=self._scan)
         self.btn_scan.pack(side="left")
-        self.btn_calibrate = ttk.Button(b, text="Calibrate scanner", command=self._calibrate)
-        self.btn_calibrate.pack(side="left")
-        self.btn_single = ttk.Button(b, text="Scan one frame", command=self._scan_single)
-        self.btn_single.pack(side="left", padx=6)
+        self._update_mode()
         self.btn_load = ttk.Button(b, text="Open raw PNM files…", command=self._load)
         self.btn_load.pack(side="left", padx=6)
         self.btn_cancel = ttk.Button(b, text="Cancel", command=self.cancel.set,
@@ -388,7 +406,7 @@ class App(ttk.Frame):
 
     def _set_busy(self, busy: bool) -> None:
         self.busy = busy
-        for w in (self.btn_calibrate, self.btn_scan, self.btn_single, self.btn_load):
+        for w in (self.btn_calibrate, self.btn_refresh, self.btn_scan, self.btn_load):
             w.configure(state="disabled" if busy else "normal")
         self.btn_cancel.configure(state="normal" if busy else "disabled")
         self.btn_refresh.configure(state="disabled" if busy else "normal")
@@ -431,18 +449,30 @@ class App(ttk.Frame):
                          bool(single) and self.replace.get())
 
     # -- actions ---------------------------------------------------------
-    def _scan_single(self) -> None:
-        try:
-            n = int(self.single_frame.get())
-            if n < 1:
-                raise ValueError
-        except ValueError:
-            self._error("Single frame must be a number from 1")
-            return
-        self._scan(n)
+    def _update_mode(self) -> None:
+        single = self.scan_mode.get() == "single"
+        self.frames_entry.configure(state="disabled" if single else "normal")
+        self.single_entry.configure(state="normal" if single else "disabled")
+        self.btn_scan.configure(text=f"Scan frame {self.single_frame.get() or '?'}" if single
+                                else "Scan strip")
 
-    def _scan(self, single: int | None = None) -> None:
-        self._single = single
+    def _toggle_advanced(self) -> None:
+        if self.adv_open.get():
+            self.adv_frame.grid(row=4, column=0, columnspan=2, sticky="we", padx=3, pady=3)
+        else:
+            self.adv_frame.grid_forget()
+
+    def _scan(self) -> None:
+        self._single = None
+        if self.scan_mode.get() == "single":
+            try:
+                self._single = int(self.single_frame.get())
+                if self._single < 1:
+                    raise ValueError
+            except ValueError:
+                self._single = None
+                self._error("Frame no. must be a number from 1")
+                return
         self.pnm_files = []
         if self.calib.get() and not self.calibrated:
             choice = self._offer_calibration()

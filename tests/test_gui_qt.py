@@ -487,13 +487,33 @@ def test_qt_scan_one_frame_passes_only_that_frame(qapp, monkeypatch):
     seen = []
     monkeypatch.setattr(w, "_acquire", lambda: (seen.append(w._extra_args()), setattr(w, "_single", None)))
     w.single_spin.setValue(3)
-    w._scan_single()
+    assert w.btn_scan.text() == "Scan strip" and not w.single_spin.isEnabled()
+    w.mode_single.setChecked(True)
+    assert w.btn_scan.text() == "Scan frame 3" and w.single_spin.isEnabled() and not w.frames.isEnabled()
+    w._scan()
     a = seen[0]
     assert a[a.index("--frames") + 1] == "3-3" and "--replace" not in a
     w.replace_check.setChecked(True)
-    w._scan_single()
+    w._scan()
     assert "--replace" in seen[1]
-    w._scan(False)                      # the Scan strip button: all frames again
+    w.mode_strip.setChecked(True)       # back to the whole strip
+    assert w.btn_scan.text() == "Scan strip"
+    w._scan()
     a = seen[2]
     assert a[a.index("--frames") + 1] == "6" and "--replace" not in a
+    w.close()
+
+
+def test_qt_settings_are_grouped_and_advanced_is_folded(qapp):
+    from PySide6.QtWidgets import QGroupBox
+    from filmscan.gui_qt import MainWindow
+    w = MainWindow()
+    w.show()
+    titles = [g.title() for g in w.findChildren(QGroupBox) if g.title()]
+    for t in ("Scanner", "Film", "Output", "Scan quality", "Development"):
+        assert t in titles
+    assert not hasattr(w, "btn_single")
+    assert not w.adv_box.isVisible() and not w.focus.isVisible()
+    w.adv_toggle.setChecked(True)
+    assert w.adv_box.isVisible() and w.focus.isVisible() and w.replace_check.isVisible()
     w.close()

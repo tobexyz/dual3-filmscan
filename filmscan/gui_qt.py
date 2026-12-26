@@ -16,7 +16,7 @@ from PySide6.QtGui import QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QDialog, QDoubleSpinBox, QGridLayout, QScrollArea, QSlider, QDialogButtonBox, QComboBox, QFileDialog, QFormLayout, QGroupBox,
     QHBoxLayout, QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem,
-    QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
+    QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QRadioButton, QToolButton, QFrame,
     QSizePolicy, QSpinBox, QSplitter, QVBoxLayout, QWidget)
 
 from . import cli as _cli
@@ -184,12 +184,14 @@ class MainWindow(QMainWindow):
         self.quality = QSpinBox()
         self.quality.setRange(1, 100)
         self.quality.setValue(95)
-        self.keep_raw = QCheckBox("Keep raw scans (always saved to <output>/raw right after each frame)")
+        self.keep_raw = QCheckBox("Keep raw scans")
         self.keep_raw.setChecked(True)
+        self.keep_raw.setToolTip("Raw scans are saved to <output>/raw right after each frame")
         self.tiff16 = QCheckBox("Also write 16 bit TIFF")
         self.autofocus = QCheckBox("Autofocus")
-        self.autofocus_each = QCheckBox("Autofocus every frame (off: only frame 1)")
+        self.autofocus_each = QCheckBox("Autofocus every frame")
         self.autofocus.setChecked(True)
+        self.autofocus_each.setToolTip("Off: autofocus on frame 1 only, its focus is reused")
         self.sixteen = QCheckBox("16 bit scan")
         self.sixteen.setChecked(True)
         self.tiff16.setChecked(True)
@@ -199,24 +201,26 @@ class MainWindow(QMainWindow):
         self.focus = QLineEdit()
         self.focus.setPlaceholderText("fixed focus value (e.g. -25); empty = autofocus")
         self.resolution = QLineEdit("2820")
-        self.overwrite = QCheckBox("Allow overwriting existing files")
+        self.overwrite = QCheckBox("Allow overwriting files")
         self.single_spin = QSpinBox()
         self.single_spin.setRange(1, 36)
         self.single_spin.setToolTip("Frame position in the holder for 'Scan one frame'")
-        self.replace_check = QCheckBox("Replace the existing picture of that frame")
+        self.replace_check = QCheckBox("Replace existing picture (single frame)")
         self.replace_check.setToolTip("Off: the new scan gets the next free number and nothing "
                                       "is overwritten. On: it replaces <prefix>_<frame>.")
-        self.rotate_check = QCheckBox("Rotate all frames by 180° (the strip comes out upside down)")
+        self.rotate_check = QCheckBox("Rotate 180°")
         self.rotate_check.setChecked(True)
+        self.rotate_check.setToolTip("The strip comes out upside down: rotate all frames by 180°")
         self.dust_spin = QDoubleSpinBox()
         self.dust_spin.setRange(0.0, 1.0)
         self.dust_spin.setSingleStep(0.1)
         self.dust_spin.setDecimals(2)
         self.dust_spin.setToolTip("Dust and scratch removal for all frames (0 = off). The slider "
                                   "below the preview overrides it per frame.")
-        self.flip_check = QCheckBox("Mirror all frames horizontally")
-        self.calib_check = QCheckBox("Offer to calibrate when Scan is pressed and the scanner is not calibrated yet")
+        self.flip_check = QCheckBox("Mirror")
+        self.calib_check = QCheckBox("Offer to calibrate before scanning")
         self.calib_check.setChecked(True)
+        self.calib_check.setToolTip("When Scan is pressed and the scanner is not calibrated yet")
         self.flip_check.setChecked(False)
 
         self.scanner_label = QLabel("not checked yet")
@@ -224,43 +228,92 @@ class MainWindow(QMainWindow):
         self.scanner_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.btn_refresh = QPushButton("Refresh")
         self.btn_refresh.clicked.connect(lambda _checked=False: self._refresh_device())
-        dev_row = QHBoxLayout()
-        dev_row.addWidget(self.scanner_label, 1)
-        dev_row.addWidget(self.btn_refresh)
 
-        form = QFormLayout()
-        form.addRow("Scanner", dev_row)
-        form.addRow("Film", self.film)
-        form.addRow("Frames", self.frames)
-        form.addRow("Output folder", out_row)
-        form.addRow("File prefix", self.prefix)
-        form.addRow("First number", self.start)
-        form.addRow("JPEG quality", self.quality)
-        form.addRow(self.keep_raw)
-        form.addRow(self.tiff16)
-        form.addRow("Resolution (dpi)", self.resolution)
-        form.addRow("Fixed focus", self.focus)
-        form.addRow(self.autofocus)
-        form.addRow(self.autofocus_each)
-        form.addRow(self.sixteen)
-        form.addRow(self.overwrite)
-        form.addRow("Single frame", self.single_spin)
-        form.addRow(self.replace_check)
-        form.addRow("Dust removal (0 = off)", self.dust_spin)
-        form.addRow(self.rotate_check)
-        form.addRow(self.flip_check)
-        form.addRow(self.calib_check)
-        box = QGroupBox("Settings")
-        box.setLayout(form)
+        # ---- grouped settings ----
+        def group(title: str) -> tuple[QGroupBox, QFormLayout]:
+            box = QGroupBox(title)
+            f = QFormLayout()
+            box.setLayout(f)
+            return box, f
 
-        self.btn_scan = QPushButton("Scan strip")
-        self.btn_scan.clicked.connect(self._scan)
         self.btn_calibrate = QPushButton("Calibrate scanner")
         self.btn_calibrate.setToolTip("Once after every power-on, with the holder OUT of the scanner")
         self.btn_calibrate.clicked.connect(lambda _=False: self._calibrate())
-        self.btn_single = QPushButton("Scan one frame")
-        self.btn_single.setToolTip("Scan only the frame chosen next to 'Single frame'")
-        self.btn_single.clicked.connect(self._scan_single)
+        self.scanner_label.setMinimumHeight(36)
+        sc_box, sc = group("Scanner")
+        sc.addRow(self.scanner_label)
+        btns = QHBoxLayout()
+        btns.addWidget(self.btn_refresh)
+        btns.addWidget(self.btn_calibrate)
+        sc.addRow(btns)
+
+        # what to scan: one choice decides between strip and single frame
+        self.mode_strip = QRadioButton("Whole strip")
+        self.mode_single = QRadioButton("Single frame")
+        self.mode_strip.setChecked(True)
+        self.frames.setToolTip("Number of frames (N), or a list like 1-4 or 2,5")
+        self.single_spin.setToolTip("Position of the frame in the holder")
+        film_box, fi = group("Film")
+        fi.addRow("Type", self.film)
+        fi.addRow(self.mode_strip)
+        fi.addRow("   Frames", self.frames)
+        fi.addRow(self.mode_single)
+        fi.addRow("   Frame no.", self.single_spin)
+
+        out_box, ou = group("Output")
+        ou.addRow("Folder", out_row)
+        ou.addRow("Prefix", self.prefix)
+        ou.addRow("First number", self.start)
+        ou.addRow("JPEG quality", self.quality)
+        ou.addRow(self.keep_raw)
+        ou.addRow(self.tiff16)
+
+        q_box, qu = group("Scan quality")
+        qu.addRow("Resolution (dpi)", self.resolution)
+        qu.addRow(self.sixteen)
+        qu.addRow(self.autofocus)
+        qu.addRow(self.autofocus_each)
+
+        dev_box, de = group("Development")
+        de.addRow(self.rotate_check)
+        de.addRow(self.flip_check)
+        de.addRow("Dust removal", self.dust_spin)
+
+        # rarely needed options, folded away
+        self.adv_toggle = QToolButton()
+        self.adv_toggle.setText("Advanced")
+        self.adv_toggle.setCheckable(True)
+        self.adv_toggle.setArrowType(Qt.RightArrow)
+        self.adv_toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.adv_toggle.setStyleSheet("QToolButton { border: none; font-weight: bold; }")
+        self.adv_box = QGroupBox()
+        adv = QFormLayout()
+        self.adv_box.setLayout(adv)
+        adv.addRow("Fixed focus", self.focus)
+        adv.addRow(self.replace_check)
+        adv.addRow(self.overwrite)
+        adv.addRow(self.calib_check)
+        self.adv_box.setVisible(False)
+
+        def toggle_adv(on: bool) -> None:
+            self.adv_box.setVisible(on)
+            self.adv_toggle.setArrowType(Qt.DownArrow if on else Qt.RightArrow)
+
+        self.adv_toggle.toggled.connect(toggle_adv)
+
+        self.btn_scan = QPushButton("Scan strip")
+        self.btn_scan.clicked.connect(lambda _=False: self._scan())
+
+        def update_mode() -> None:
+            single = self.mode_single.isChecked()
+            self.frames.setEnabled(not single)
+            self.single_spin.setEnabled(single)
+            self.btn_scan.setText(f"Scan frame {self.single_spin.value()}" if single else "Scan strip")
+
+        self._update_mode = update_mode
+        self.mode_single.toggled.connect(lambda _on: update_mode())
+        self.single_spin.valueChanged.connect(lambda _v: update_mode())
+        update_mode()
         self.btn_load = QPushButton("Open raw PNM files…")
         self.btn_load.clicked.connect(self._load)
         self.btn_cancel = QPushButton("Cancel")
@@ -271,15 +324,26 @@ class MainWindow(QMainWindow):
         self.btn_save.setDefault(True)
         self.btn_save.clicked.connect(self._save)
 
+        settings = QVBoxLayout()
+        for w_ in (sc_box, film_box, out_box, q_box, dev_box, self.adv_toggle, self.adv_box):
+            settings.addWidget(w_)
+        settings.addStretch(1)
+        settings_w = QWidget()
+        settings_w.setLayout(settings)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setWidget(settings_w)
+
         left = QVBoxLayout()
-        left.addWidget(box)
-        for b in (self.btn_calibrate, self.btn_scan, self.btn_single, self.btn_load,
-                  self.btn_cancel, self.btn_save):
+        left.addWidget(scroll, 1)
+        for b in (self.btn_scan, self.btn_load, self.btn_cancel, self.btn_save):
             left.addWidget(b)
-        left.addStretch(1)
         left_w = QWidget()
         left_w.setLayout(left)
-        left_w.setMaximumWidth(380)
+        left_w.setMinimumWidth(400)
+        left_w.setMaximumWidth(440)
 
         # preview + rotate buttons + thumbnail strip
         self.preview = PreviewLabel()
@@ -427,7 +491,7 @@ class MainWindow(QMainWindow):
 
     def _set_busy(self, busy: bool) -> None:
         self.busy = busy
-        for w in (self.btn_calibrate, self.btn_scan, self.btn_single, self.btn_load):
+        for w in (self.btn_calibrate, self.btn_refresh, self.btn_scan, self.btn_load):
             w.setEnabled(not busy)
         for a in self.scanner_actions:
             a.setEnabled(not busy)
@@ -463,11 +527,8 @@ class MainWindow(QMainWindow):
                          bool(single) and self.replace_check.isChecked())
 
     # -- actions ---------------------------------------------------------
-    def _scan_single(self) -> None:
-        self._scan(self.single_spin.value())
-
-    def _scan(self, single: int | bool | None = None) -> None:
-        self._single = single if isinstance(single, int) and not isinstance(single, bool) and single else None
+    def _scan(self) -> None:
+        self._single = self.single_spin.value() if self.mode_single.isChecked() else None
         self.pnm_files = []
         if self.calib_check.isChecked() and not self.calibrated:
             choice = self._offer_calibration()

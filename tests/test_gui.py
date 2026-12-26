@@ -227,9 +227,15 @@ def test_gui_scan_one_frame_passes_only_that_frame(root, monkeypatch):
     monkeypatch.setattr(app, "_acquire", lambda: (seen.append(app._extra_args()), setattr(app, "_single", None)))
     app.single_frame.set("4")
     app.replace.set(True)
-    app._scan_single()
+    app.scan_mode.set("single")
+    app._update_mode()
+    assert app.btn_scan.cget("text") == "Scan frame 4"
+    app._scan()
     a = seen[0]
     assert a[a.index("--frames") + 1] == "4-4" and "--replace" in a
+    app.scan_mode.set("strip")
+    app._update_mode()
+    assert app.btn_scan.cget("text") == "Scan strip"
     app._scan()
     a = seen[1]
     assert a[a.index("--frames") + 1] == "6" and "--replace" not in a
