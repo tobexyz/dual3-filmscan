@@ -44,6 +44,7 @@ def no_real_sleep(monkeypatch):
     """Pauses and retry waits between frames must not slow the tests."""
     import filmscan.cli
     monkeypatch.setattr(filmscan.cli, "sleep_cancellable", lambda s, c=lambda: False: None)
+    monkeypatch.setattr(filmscan.cli, "idle_seconds", lambda: 0.0)   # no wake-up open unless a test wants it
 
 
 @pytest.fixture(autouse=True)

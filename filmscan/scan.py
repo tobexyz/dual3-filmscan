@@ -99,6 +99,51 @@ def note_activity(text: str) -> None:
         pass
 
 
+_last_activity = time.monotonic()
+
+
+def touch_activity() -> None:
+    global _last_activity
+    _last_activity = time.monotonic()
+
+
+def idle_seconds() -> float:
+    """Seconds since the last scanimage run or keep-alive ping ended."""
+    return time.monotonic() - _last_activity
+
+
+RUNS_KEEP = 30
+
+
+def runs_dir() -> Path:
+    return log_path().parent / "runs"
+
+
+def archive_run(cmd: list[str], lines: list[str], returncode: int, seconds: float) -> None:
+    """One log per scanimage run (with the backend debug output) in
+    runs/<time>-<what>.log; the newest RUNS_KEEP are kept and last-scan.log is a
+    copy of the latest."""
+    what = "frame" + cmd[cmd.index("--frame") + 1] if "--frame" in cmd else (
+        "open" if "--help" in cmd else "run")
+    try:
+        d = runs_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        text = (" ".join(cmd) + f"\nexit code {returncode} after {seconds:.1f} s\n\n"
+                + "\n".join(lines) + "\n")
+        name = time.strftime("%Y%m%d-%H%M%S") + f"-{what}.log"
+        f = d / name
+        i = 2
+        while f.exists():
+            f = d / (name[:-4] + f"-{i}.log")
+            i += 1
+        f.write_text(text)
+        log_path().write_text(text)
+        for old in sorted(d.glob("*.log"))[:-RUNS_KEEP]:
+            old.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def log_path() -> Path:
     base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
     return Path(base) / "filmscan" / "last-scan.log"
@@ -177,10 +222,12 @@ def run_streamed(cmd: list[str], stdout_path: Path | None, timeout: float,
                 beat += 15
             if cancelled():
                 reason = "cancelled"
+                log("cancel requested")
             elif time.monotonic() > deadline:
-                reason = f"scanimage timed out after {timeout:.0f} s (killed)"
+                reason = f"scanimage timed out after {timeout:.0f} s"
             if reason:
-                proc.kill()
+                note_activity(f"run stop requested: {reason}")
+                stop_process(proc, log)
                 break
             time.sleep(0.05)
         proc.wait()
@@ -189,6 +236,8 @@ def run_streamed(cmd: list[str], stdout_path: Path | None, timeout: float,
     except FileNotFoundError as exc:
         raise ScanError(f"{cmd[0]!r} not found: install sane-utils and the "
                         "Dual III backend") from exc
+    touch_activity()
+    archive_run(cmd, lines, proc.returncode, time.monotonic() - started)
     log(f"scanimage exited with code {proc.returncode} after {time.monotonic() - started:.1f} s")
     note_activity(f"run end: exit {proc.returncode} after {time.monotonic() - started:.1f} s")
     if reason:
@@ -198,6 +247,31 @@ def run_streamed(cmd: list[str], stdout_path: Path | None, timeout: float,
             if _DEBUG_LINE.match(ln) and not keep_debug:
                 log("  " + ln)
     return Result(proc.returncode, "\n".join(lines))
+
+
+GRACE_INT = 20.0     # seconds scanimage gets after SIGINT to cancel the scan and park the unit
+GRACE_TERM = 5.0
+
+
+def stop_process(proc: subprocess.Popen, log: Callable[[str], None] = lambda m: None) -> None:
+    """Stop scanimage the gentle way: SIGINT (the backend cancels and sends the unit
+    home), then SIGTERM, SIGKILL only as the last resort. A SIGKILL in the middle of
+    a USB transfer can leave the scanner hung."""
+    import signal
+    for sig, grace, name in ((signal.SIGINT, GRACE_INT, "SIGINT"),
+                             (signal.SIGTERM, GRACE_TERM, "SIGTERM")):
+        try:
+            proc.send_signal(sig)
+        except OSError:
+            return
+        log(f"stopping scanimage ({name}), waiting up to {grace:g} s")
+        end = time.monotonic() + grace
+        while time.monotonic() < end:
+            if proc.poll() is not None:
+                return
+            time.sleep(0.05)
+    log("scanimage did not stop: killing it (the scanner may need a power cycle)")
+    proc.kill()
 
 
 AUTOFOCUS_RESULT = re.compile(r"dual3_autofocus: sharpest line \d+, focus (-?\d+)")
@@ -251,6 +325,25 @@ def scan_frame(s: ScanSettings, frame: int, out: Path,
         if not (i + 1 < len(depths) and re.search(r"mode|color", last, re.I)):
             break
     raise ScanError(last)
+
+
+WAKE_IDLE = 30.0     # the unit falls asleep after about 40-60 s without commands
+
+
+def wake_scanner(scanimage: str, device: str | None,
+                 log: Callable[[str], None] = lambda m: None,
+                 cancelled: Callable[[], bool] = lambda: False) -> None:
+    """Plain `scanimage --help` (an open, holder inserted: no calibration) to wake an
+    idle unit before a scan; failures are only logged, the scan decides."""
+    cmd = [scanimage] + (["-d", device] if device else []) + ["--help"]
+    level = scan_debug_level()
+    try:
+        res = run_streamed(cmd, None, 150, log, cancelled,
+                           {"SANE_DEBUG_AVISION": level} if level != "0" else None)
+        if res.returncode != 0:
+            log(f"wake-up open exited with code {res.returncode} (continuing)")
+    except ScanError as exc:
+        log(f"wake-up open: {exc} (continuing)")
 
 
 def backend_calibrate(scanimage: str, device: str | None, timeout: float = 300.0,
@@ -408,9 +501,10 @@ class KeepAlive:
             # give a ping that is already running time to finish; never leave it behind
             if (stop_seen is not None and time.monotonic() - stop_seen > 30) or \
                     time.monotonic() - started > self.ping_timeout:
-                proc.kill()
+                stop_process(proc)
                 break
             time.sleep(0.05)
         proc.wait()
+        touch_activity()
         note_activity(f"keep-alive ping {self.pings} end: exit {proc.returncode} "
                       f"after {time.monotonic() - started:.1f} s")

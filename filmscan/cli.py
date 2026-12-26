@@ -14,7 +14,7 @@ from pathlib import Path
 from . import __version__, device
 from .numbering import assign_numbers, park_orphan_raws
 from .pipeline import DevelopOptions, develop_strip
-from .scan import (IO_ERROR, KeepAlive, OPEN_FAILED, backend_calibrate, NOT_RESPONDING_HELP, ScanError, ScannerNotResponding,
+from .scan import (IO_ERROR, KeepAlive, OPEN_FAILED, WAKE_IDLE, idle_seconds, wake_scanner, backend_calibrate, NOT_RESPONDING_HELP, ScanError, ScannerNotResponding,
                    ScanSettings, build_command, detect_device, scan_frame)
 
 
@@ -115,7 +115,7 @@ def build_parser() -> argparse.ArgumentParser:
                         "scanned frame, and the value it found is reused as --focus "
                         "for the other frames (fewer aborts, faster)")
     g.add_argument("--focus", type=int, metavar="N",
-                   help="manual focus value (--focus N of the backend)")
+                   help="fixed focus value (--focus N of the backend); turns the autofocus off")
     g.add_argument("--pause", type=float, default=10.0, metavar="S",
                    help="seconds to wait between frames (default 10)")
     g.add_argument("--retries", type=int, default=4, metavar="N",
@@ -234,9 +234,16 @@ def run_scan(args: argparse.Namespace, rawdir: Path,
             log(f"scanner: {device}" if device else
                 "no avision scanner listed by scanimage -L: using scanimage's default "
                 "(is it switched on, and the firmware loaded?)")
+    autofocus = args.autofocus and args.focus is None
+    if args.focus is not None and args.autofocus and not args.dry_run:
+        log(f"fixed focus {args.focus}: autofocus is off")
     settings = ScanSettings(device, args.resolution, args.depth,
-                            args.autofocus, args.timeout,
+                            autofocus, args.timeout,
                             args.scanimage, args.focus)
+    if not args.dry_run and device and idle_seconds() > WAKE_IDLE:
+        log(f"scanner idle for {idle_seconds():.0f} s (it falls asleep): waking it with a "
+            "plain open before the scan")
+        wake_scanner(args.scanimage, device, log, cancelled)
     got: list[tuple[int, Path]] = []
     first = True
     for n in args.frames:

@@ -33,15 +33,36 @@ def existing_numbers(outdir: Path, prefix: str) -> set[int]:
     return found
 
 
+_PNM_HEADER = re.compile(rb"P([56])\s+(\d+)\s+(\d+)\s+(\d+)\s")
+
+
+def raw_is_complete(path: Path) -> bool:
+    """True if `path` is a whole PNM (header and exactly the pixel bytes it announces)."""
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(64)
+        m = _PNM_HEADER.match(head)
+        if not m:
+            return False
+        kind, w, h, maxval = int(m[1]), int(m[2]), int(m[3]), int(m[4])
+        need = w * h * (3 if kind == 6 else 1) * (2 if maxval > 255 else 1)
+        return path.stat().st_size - m.end() == need
+    except OSError:
+        return False
+
+
 def park_orphan_raws(outdir: Path, prefix: str, numbers: dict[int, int]) -> list[Path]:
-    """Rename raw scans `raw/<prefix>_<nn>.pnm` that sit on numbers about to be used
-    (their pictures are gone) to `<prefix>_<nn>.unused.pnm`; nothing is lost and
-    nothing is overwritten. Returns the new paths."""
+    """Clean up `raw/<prefix>_<nn>.pnm` files that sit on numbers about to be used
+    (their pictures are gone): an empty or partial file (a scan that failed) is deleted;
+    a whole scan is renamed to `<prefix>_<nn>.unused.pnm` so nothing real is lost or
+    overwritten. Returns the new paths of the renamed ones."""
     moved = []
     raw = outdir / "raw"
     for num in sorted(set(numbers.values())):
         f = raw / f"{prefix}_{num:02d}.pnm"
-        if f.is_file():
+        if f.is_file() and not raw_is_complete(f):
+            f.unlink()
+        elif f.is_file():
             target = raw / f"{prefix}_{num:02d}.unused.pnm"
             i = 2
             while target.exists():

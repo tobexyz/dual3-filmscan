@@ -197,7 +197,7 @@ class MainWindow(QMainWindow):
                                 "Also ticks the 16 bit TIFF output.")
         self.sixteen.toggled.connect(lambda on: self.tiff16.setChecked(on or self.tiff16.isChecked()))
         self.focus = QLineEdit()
-        self.focus.setPlaceholderText("manual focus value, empty = default")
+        self.focus.setPlaceholderText("fixed focus value (e.g. -25); empty = autofocus")
         self.resolution = QLineEdit("2820")
         self.overwrite = QCheckBox("Allow overwriting existing files")
         self.rotate_check = QCheckBox("Rotate all frames by 180° (the strip comes out upside down)")
@@ -233,7 +233,7 @@ class MainWindow(QMainWindow):
         form.addRow(self.keep_raw)
         form.addRow(self.tiff16)
         form.addRow("Resolution (dpi)", self.resolution)
-        form.addRow("Focus", self.focus)
+        form.addRow("Fixed focus", self.focus)
         form.addRow(self.autofocus)
         form.addRow(self.autofocus_each)
         form.addRow(self.sixteen)
@@ -525,7 +525,9 @@ class MainWindow(QMainWindow):
         if self.thumbs.count():
             self.thumbs.setCurrentRow(min(keep, self.thumbs.count() - 1))
         self._append(f"{len(self.pixmaps)} frame(s) ready. Raw scans are already in "
-                     f"{Path(self.outdir.text()) / 'raw'}; rotate/flip if needed, then press Save JPEGs.")
+                     f"{Path(self.outdir.text()) / 'raw'}; rotate/flip if needed, then press Save JPEGs. "
+                     "Next film: take the holder out, insert the next one, press Scan strip "
+                     "(the scanner is woken with a plain open first).")
         self._set_busy(False)
         if self.session.problems:
             msg = "\n\n".join(self.session.problems)

@@ -210,3 +210,11 @@ Select a frame (Qt: thumbnail list; Tk: click a thumbnail) and use the sliders: 
 `--dust S` (0..1, default 0 = off, try 0.5) replaces small bright or dark specks, hairs and thin scratches by the local median of the picture. Only pixels that differ strongly from their surroundings (plus a 2 px margin) are changed, but very fine picture detail such as stars or specular highlights can be affected at high values. The Qt GUI has a "Dust / scratch removal" slider per frame; its preview works on a reduced copy and is only indicative, the saved image is processed at full resolution.
 
 The GUIs also have a "Dust removal" setting (applied to every frame, including the JPEG written right after each scan; the per-frame slider overrides it) and a full-screen viewer: click the preview (Qt) or double-click a thumbnail / press "View full size" (Tk). The viewer shows the frame at full resolution with all corrections; click toggles fit / 100 %, the wheel zooms (Qt), drag pans, Esc closes.
+
+## Logs, waking the unit, stopping scans
+
+- Every scanimage run (scans, calibration, wake-up opens) writes its own log with the backend debug output to `~/.cache/filmscan/runs/<time>-<what>.log` (newest 30 kept); `last-scan.log` is a copy of the latest. `activity.log` lists every run and keep-alive ping with times.
+- If the unit has been idle for more than 30 s when a scan starts (for example after changing the film holder), filmscan first opens it once with a plain `scanimage --help` to wake it. After a strip the GUIs remind you: take the holder out, insert the next, press Scan strip.
+- Cancel and timeouts stop scanimage gently: SIGINT (20 s to cancel and send the unit home), then SIGTERM, SIGKILL only as the last resort. The log shows "cancel requested" when the Cancel button (or a timeout) was the reason.
+- "Fixed focus" (`--focus N`, GUI field) switches the autofocus off and scans every frame at that focus. Without it the autofocus runs on the first frame only (`--autofocus-each-frame`: every frame).
+- Empty or cut-off raw files of failed scans are deleted, never counted; whole raws whose pictures were deleted are renamed `..._NN.unused.pnm`.

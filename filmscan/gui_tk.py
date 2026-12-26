@@ -160,7 +160,7 @@ class App(ttk.Frame):
         ttk.Checkbutton(f, text="16 bit", variable=self.sixteen,
                         command=lambda: self.tiff16.set(self.tiff16.get() or self.sixteen.get())).grid(
             row=r, column=0, sticky="w")
-        ttk.Label(f, text="Focus").grid(row=r, column=1, sticky="e")
+        ttk.Label(f, text="Fixed focus").grid(row=r, column=1, sticky="e")
         ttk.Entry(f, textvariable=self.focus, width=7).grid(row=r, column=2, sticky="w")
         ttk.Label(f, text="Resolution (dpi)").grid(row=r, column=3, sticky="e")
         ttk.Entry(f, textvariable=self.resolution, width=7).grid(row=r, column=4, sticky="w")
@@ -487,7 +487,9 @@ class App(ttk.Frame):
             self.sel = None
             self._set_adjust_enabled()
         self._append(f"{len(self.session.previews)} frame(s) ready. Raw scans are already in "
-                     f"{Path(self.outdir.get()) / 'raw'}; rotate/flip if needed, then press Save JPEGs.")
+                     f"{Path(self.outdir.get()) / 'raw'}; rotate/flip if needed, then press Save JPEGs. "
+                     "Next film: take the holder out, insert the next one, press Scan strip "
+                     "(the scanner is woken with a plain open first).")
         if self.session.problems:
             msg = "\n\n".join(self.session.problems)
             self.session.problems = []

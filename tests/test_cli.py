@@ -982,3 +982,93 @@ def test_new_scan_fills_the_number_of_a_deleted_bad_frame(tmp_path):
     assert sorted(p.name for p in (out / "raw").iterdir()) == [
         "roll_01.pnm", "roll_02.pnm", "roll_03.pnm", "roll_03.unused.pnm", "roll_04.pnm"]
     s.close()
+
+
+def _fake(tmp_path, record):
+    return _script(tmp_path, "scanimage", f"""\
+        a = sys.argv[1:]
+        if a == ["-L"]:
+            print("device `avision:libusb:001:031' is a MINOLTA FS-V3"); sys.exit(0)
+        open({str(record)!r}, "a").write(" ".join(a) + "\\n")
+        sys.stderr.write("[20:00:00.1] [avision] debug line\\n")
+        if "--help" in a:
+            sys.exit(0)
+        sys.stdout.buffer.write(b"P6\\n16 16\\n255\\n" + bytes(range(256)) * 3)
+        """)
+
+
+def test_every_run_gets_its_own_log_and_old_ones_are_pruned(tmp_path, monkeypatch):
+    from filmscan import scan
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setattr(scan, "RUNS_KEEP", 3)
+    sc = _fake(tmp_path, tmp_path / "rec")
+    cli.main(["scan", str(tmp_path / "o"), "--frames", "5", "--scanimage", str(sc),
+              "--pause", "0", "--depth", "8", "--no-autofocus"])
+    runs = sorted((tmp_path / "cache" / "filmscan" / "runs").glob("*.log"))
+    assert len(runs) == 3 and runs[-1].name.endswith("-frame5.log")
+    text = runs[-1].read_text()
+    assert "--frame 5" in text and "exit code 0" in text and "debug line" in text
+    assert (tmp_path / "cache" / "filmscan" / "last-scan.log").read_text() == text
+
+
+def test_idle_scanner_is_woken_before_the_scan(tmp_path, monkeypatch):
+    rec = tmp_path / "rec"
+    sc = _fake(tmp_path, rec)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setattr(cli, "idle_seconds", lambda: 120.0)
+    cli.main(["scan", str(tmp_path / "o"), "--frames", "1", "--scanimage", str(sc),
+              "--depth", "8", "--no-autofocus", "--device", "dev"])
+    lines = rec.read_text().splitlines()
+    assert lines[0].endswith("--help") and "--frame 1" in lines[1]
+
+
+def test_fixed_focus_turns_the_autofocus_off(tmp_path):
+    rec = tmp_path / "rec"
+    sc = _fake(tmp_path, rec)
+    cli.main(["scan", str(tmp_path / "o"), "--frames", "2", "--scanimage", str(sc),
+              "--pause", "0", "--depth", "8", "--focus", "-25", "--device", "dev"])
+    lines = rec.read_text().splitlines()
+    assert len(lines) == 2 and all("--focus -25" in l and "autofocus" not in l for l in lines)
+
+
+def test_cancel_stops_scanimage_gently_with_sigint(tmp_path, monkeypatch):
+    import threading
+    from filmscan import scan
+    marker = tmp_path / "got-sigint"
+    sc = _script(tmp_path, "scanimage", f"""\
+        import signal
+        a = sys.argv[1:]
+        def bye(*x):
+            open({str(marker)!r}, "w").write("x"); sys.exit(0)
+        signal.signal(signal.SIGINT, bye)
+        sys.stdout.buffer.write(b"P6\\n")
+        sys.stdout.flush()
+        time.sleep(60)
+        """)
+    stop = threading.Event()
+    threading.Timer(1.0, stop.set).start()
+    msgs = []
+    with pytest.raises(scan.ScanError, match="cancelled"):
+        scan.run_streamed([str(sc), "--frame", "1"], tmp_path / "out.pnm", 60, msgs.append, stop.is_set)
+    assert marker.exists()                                   # it could clean up: not killed
+    assert any("SIGINT" in m for m in msgs) and not any("killing" in m for m in msgs)
+
+
+def test_stubborn_scanimage_is_killed_only_at_the_end(tmp_path, monkeypatch):
+    import threading
+    from filmscan import scan
+    monkeypatch.setattr(scan, "GRACE_INT", 0.4)
+    monkeypatch.setattr(scan, "GRACE_TERM", 0.4)
+    sc = _script(tmp_path, "scanimage", """\
+        import signal
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        time.sleep(60)
+        """)
+    stop = threading.Event()
+    threading.Timer(0.5, stop.set).start()
+    msgs = []
+    with pytest.raises(scan.ScanError):
+        scan.run_streamed([str(sc)], None, 60, msgs.append, stop.is_set)
+    assert [m for m in msgs if "SIGINT" in m or "SIGTERM" in m or "killing" in m] and \
+        any("killing" in m for m in msgs)

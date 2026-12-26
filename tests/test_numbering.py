@@ -90,7 +90,7 @@ def test_numbers_have_no_gap_when_pictures_of_a_bad_frame_were_deleted(tmp_path)
     from filmscan.numbering import park_orphan_raws
     (tmp_path / "raw").mkdir()
     for n in range(1, 9):
-        (tmp_path / "raw" / f"roll_{n:02d}.pnm").write_bytes(b"x")
+        (tmp_path / "raw" / f"roll_{n:02d}.pnm").write_bytes(b"P6\n2 2\n255\n" + bytes(12))
         if n != 8:                                   # the user deleted 08.jpg / 08.tif
             (tmp_path / f"roll_{n:02d}.jpg").touch()
             (tmp_path / f"roll_{n:02d}.tif").touch()
@@ -101,3 +101,18 @@ def test_numbers_have_no_gap_when_pictures_of_a_bad_frame_were_deleted(tmp_path)
     assert not (tmp_path / "raw" / "roll_08.pnm").exists() and moved[0].exists()
     assert park_orphan_raws(tmp_path, "roll", nums) == []
     assert existing_numbers(tmp_path, "roll") == set(range(1, 8))
+
+
+def test_empty_and_partial_raws_are_deleted_whole_ones_are_kept(tmp_path):
+    from filmscan.numbering import park_orphan_raws, raw_is_complete
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    whole = b"P6\n4 4\n255\n" + bytes(48)
+    (raw / "roll_01.pnm").write_bytes(b"")                        # empty
+    (raw / "roll_02.pnm").write_bytes(whole[:30])                 # cut off
+    (raw / "roll_03.pnm").write_bytes(whole)                      # complete scan, pictures gone
+    (raw / "roll_04.pnm").write_bytes(b"P6\n4 4\n65535\n" + bytes(48))   # 16 bit, half of the data
+    assert [raw_is_complete(raw / f"roll_0{i}.pnm") for i in (1, 2, 3, 4)] == [False, False, True, False]
+    moved = park_orphan_raws(tmp_path, "roll", {1: 1, 2: 2, 3: 3, 4: 4})
+    assert sorted(p.name for p in raw.iterdir()) == ["roll_03.unused.pnm"]
+    assert [m.name for m in moved] == ["roll_03.unused.pnm"]
