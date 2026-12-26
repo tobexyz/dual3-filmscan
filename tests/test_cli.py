@@ -32,7 +32,8 @@ def test_from_pnm_bw_gives_grey_jpeg(neg_frames, tmp_path):
 def test_from_pnm_slide(tmp_path):
     p = tmp_path / "s.pnm"
     write_pnm(p, to_raw16(make_scene()))
-    rc = cli.main(["scan", str(tmp_path / "o"), "--film", "slide", "--from-pnm", str(p)])
+    rc = cli.main(["scan", str(tmp_path / "o"), "--film", "slide", "--rotate", "0",
+                   "--from-pnm", str(p)])
     a = np.asarray(Image.open(tmp_path / "o" / "strip_01.jpg"))
     assert rc == 0 and a[-1].mean() > a[0].mean()
 
@@ -890,3 +891,17 @@ def test_session_save_applies_every_adjustment(neg_frames, tmp_path):
         assert not np.array_equal(_jpeg(out), _jpeg(base)) or _jpeg(out).shape != _jpeg(base).shape, field
         assert (tmp_path / field / "x_01.tif").exists()
     s.close()
+
+
+def test_default_orientation_is_rotated_180_and_mirror_is_independent(neg_frames, tmp_path):
+    out = {}
+    for name, extra in [("default", []), ("rot0", ["--rotate", "0"]),
+                        ("mirror", ["--flip"]), ("rot0mirror", ["--rotate", "0", "--flip"])]:
+        cli.main(["scan", str(tmp_path / name), *extra, "--from-pnm", str(neg_frames[0])])
+        out[name] = _jpeg(tmp_path / name / "strip_01.jpg")
+    assert not np.array_equal(out["rot0"], out["rot0"][::-1, ::-1])
+    # (the mid-tone sampling is not rotation invariant on tiny images: tolerance 16)
+    assert np.abs(out["default"] - out["rot0"][::-1, ::-1]).mean() < 16      # 180 deg by default
+    assert np.abs(out["default"] - out["rot0"][:, ::-1]).mean() > 40         # not just a mirror
+    assert np.abs(out["mirror"] - out["default"][:, ::-1]).mean() < 16       # mirror: left-right only
+    assert np.abs(out["rot0mirror"] - out["rot0"][:, ::-1]).mean() < 16

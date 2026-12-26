@@ -23,7 +23,7 @@ FILMS = {"Colour negative": "color-neg", "B&W negative": "bw-neg", "Slide": "sli
 def scan_args(film_label: str, frames: str, quality: int, name: str,
               start: str = "", overwrite: bool = False, keep_raw: bool = False,
               tiff16: bool = False, autofocus: bool = True,
-              autofocus_each: bool = True,
+              autofocus_each: bool = True, rotate180: bool = True,
               pnm_files: list[str] | None = None, flip: bool = False,
               sixteen_bit: bool = True, focus: str = "",
               resolution: str = "") -> list[str]:
@@ -48,6 +48,7 @@ def scan_args(film_label: str, frames: str, quality: int, name: str,
         a += ["--resolution", resolution.strip()]
     a += ["--depth", "16" if sixteen_bit else "8"]
     a.append("--flip" if flip else "--no-flip")
+    a += ["--rotate", "180" if rotate180 else "0"]
     if pnm_files:
         a += ["--from-pnm", *pnm_files]
     return a
@@ -78,7 +79,8 @@ Quick guide — Minolta Dimage Scan Dual III
 7. Check the thumbnails. Turn frames that are the wrong way round with the
    rotate buttons. If text or signs in the picture are MIRRORED, the film lay
    the wrong way round: use the flip button (mirror left-right) on that frame.
-   Tick "Mirror all frames" in the settings if every frame is mirrored.
+   The strip comes out of the scanner upside down, so "Rotate all frames by 180°" is on by default
+   (untick it if your frames come out right). Tick "Mirror all frames" if every frame is mirrored.
 8. Press "Save JPEGs". Existing files are never overwritten silently.
 
 If a scan hangs: the log shows the exact scanimage command; it is stopped

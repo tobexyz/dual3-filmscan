@@ -27,7 +27,7 @@ def test_rotate_single_frame_matches_cli_rotate_frame(session, neg_frames, tmp_p
     session.rotate(2, 90)
     session.rotate(2, 90)
     out = session.save(tmp_path / "gui")
-    cli.main(["scan", str(tmp_path / "cli"), "--rotate-frame", "2:180",
+    cli.main(["scan", str(tmp_path / "cli"), "--rotate-frame", "2:0",
               "--from-pnm", *map(str, neg_frames)])
     gui2 = np.asarray(Image.open(out[1]), dtype=int)
     cli2 = np.asarray(Image.open(tmp_path / "cli" / "strip_02.jpg"), dtype=int)

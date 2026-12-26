@@ -146,8 +146,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="color-neg: colour negative (default); bw-neg: black "
                         "and white negative (grey JPEG); slide: positive "
                         "transparency (no inversion, no film base)")
-    d.add_argument("--rotate", type=int, default=0, choices=[0, 90, 180, 270],
-                   help="extra clockwise rotation of all frames, after the fixed 90")
+    d.add_argument("--rotate", type=int, default=180, choices=[0, 90, 180, 270],
+                   help="extra clockwise rotation of all frames, after the fixed 90 "
+                        "(default 180: the strip comes out of the scanner upside down)")
     d.add_argument("--rotate-frame", action="append", type=parse_rotate_frame,
                    default=[], metavar="N:DEG",
                    help="extra rotation of frame N, e.g. 3:180 (repeatable)")

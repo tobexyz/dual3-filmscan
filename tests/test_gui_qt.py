@@ -335,3 +335,29 @@ def test_qt_crop_sliders_shrink_the_saved_picture(qapp, neg_frames, tmp_path, mo
     s2 = Image.open(tmp_path / "o" / "roll_02.jpg").size
     assert s2[0] < s1[0] * 0.8 and s2[1] < s1[1] * 0.95
     w.close()
+
+
+def test_qt_orientation_checkboxes_really_change_the_saved_pictures(qapp, neg_frames, tmp_path):
+    import numpy as np
+    from PIL import Image
+    from filmscan.gui_qt import MainWindow
+    w = MainWindow()
+    assert w.rotate_check.isChecked() and not w.flip_check.isChecked()
+    shots = {}
+    for name, rot, flip in [("std", True, False), ("noRot", False, False), ("mirror", True, True)]:
+        w.rotate_check.setChecked(rot)
+        w.flip_check.setChecked(flip)
+        w.pnm_files = [str(neg_frames[0])]
+        w.frames.setText("1")
+        w.prefix.setText(name)
+        w.outdir.setText(str(tmp_path / name))
+        w._acquire()
+        pump(qapp, lambda: w.thumbs.count() == 1 and not w.busy)
+        w._save()
+        pump(qapp, lambda: not w.busy and (tmp_path / name / f"{name}_01.jpg").exists())
+        shots[name] = np.asarray(Image.open(tmp_path / name / f"{name}_01.jpg")).astype(int)
+    assert np.abs(shots["std"] - shots["noRot"][::-1, ::-1]).mean() < 16
+    assert np.abs(shots["std"] - shots["noRot"][:, ::-1]).mean() > 40
+    assert np.abs(shots["mirror"] - shots["std"][:, ::-1]).mean() < 16
+    assert not np.array_equal(shots["mirror"], shots["std"])
+    w.close()

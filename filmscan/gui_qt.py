@@ -122,6 +122,8 @@ class MainWindow(QMainWindow):
         self.focus.setPlaceholderText("manual focus value, empty = default")
         self.resolution = QLineEdit("2820")
         self.overwrite = QCheckBox("Allow overwriting existing files")
+        self.rotate_check = QCheckBox("Rotate all frames by 180° (the strip comes out upside down)")
+        self.rotate_check.setChecked(True)
         self.flip_check = QCheckBox("Mirror all frames horizontally")
         self.calib_check = QCheckBox("Calibrate at start and before the first scan")
         self.calib_check.setChecked(True)
@@ -152,6 +154,7 @@ class MainWindow(QMainWindow):
         form.addRow(self.autofocus_each)
         form.addRow(self.sixteen)
         form.addRow(self.overwrite)
+        form.addRow(self.rotate_check)
         form.addRow(self.flip_check)
         form.addRow(self.calib_check)
         box = QGroupBox("Settings")
@@ -346,7 +349,7 @@ class MainWindow(QMainWindow):
                          self.quality.value(), self.prefix.text(), self.start.text(),
                          self.overwrite.isChecked(), self.keep_raw.isChecked(),
                          self.tiff16.isChecked(), self.autofocus.isChecked(),
-                         self.autofocus_each.isChecked(),
+                         self.autofocus_each.isChecked(), self.rotate_check.isChecked(),
                          self.pnm_files, self.flip_check.isChecked(),
                          self.sixteen.isChecked(), self.focus.text(), self.resolution.text())
 

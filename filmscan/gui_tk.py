@@ -61,6 +61,7 @@ class App(ttk.Frame):
         self.resolution = tk.StringVar(value="2820")
         self.calib = tk.BooleanVar(value=True)
         self.flip = tk.BooleanVar(value=False)
+        self.rotate180 = tk.BooleanVar(value=True)
         self.scanner = tk.StringVar(value="not checked yet")
         self.status = tk.StringVar(value="Ready.")
 
@@ -114,6 +115,9 @@ class App(ttk.Frame):
             row=r, column=6, sticky="w")
         ttk.Checkbutton(f, text="Calibrate at start and before the first scan",
                         variable=self.calib).grid(row=r, column=0, columnspan=3, sticky="w")
+        r += 1
+        ttk.Checkbutton(f, text="Rotate all frames by 180° (the strip comes out upside down)",
+                        variable=self.rotate180).grid(row=r, column=0, columnspan=4, sticky="w")
 
         menubar = tk.Menu(self.master)
         self.scanner_menu = tk.Menu(menubar, tearoff=False)
@@ -324,7 +328,7 @@ class App(ttk.Frame):
         return scan_args(self.film.get(), self.frames.get(), self.quality.get(),
                          self.name.get(), self.start.get(), self.overwrite.get(),
                          self.keep_raw.get(), self.tiff16.get(),
-                         self.autofocus.get(), self.autofocus_each.get(), self.pnm_files, self.flip.get(),
+                         self.autofocus.get(), self.autofocus_each.get(), self.rotate180.get(), self.pnm_files, self.flip.get(),
                          self.sixteen.get(), self.focus.get(), self.resolution.get())
 
     # -- actions ---------------------------------------------------------
