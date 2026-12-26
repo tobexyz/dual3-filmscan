@@ -53,14 +53,14 @@ class App(ttk.Frame):
         self.overwrite = tk.BooleanVar(value=False)
         self.quality = tk.IntVar(value=95)
         self.keep_raw = tk.BooleanVar(value=True)
-        self.tiff16 = tk.BooleanVar(value=False)
-        self.autofocus = tk.BooleanVar(value=False)
-        self.autofocus_each = tk.BooleanVar(value=False)
-        self.sixteen = tk.BooleanVar(value=False)
+        self.tiff16 = tk.BooleanVar(value=True)
+        self.autofocus = tk.BooleanVar(value=True)
+        self.autofocus_each = tk.BooleanVar(value=True)
+        self.sixteen = tk.BooleanVar(value=True)
         self.focus = tk.StringVar(value="")
         self.resolution = tk.StringVar(value="2820")
         self.calib = tk.BooleanVar(value=True)
-        self.flip = tk.BooleanVar(value=True)
+        self.flip = tk.BooleanVar(value=False)
         self.scanner = tk.StringVar(value="not checked yet")
         self.status = tk.StringVar(value="Ready.")
 
@@ -100,7 +100,7 @@ class App(ttk.Frame):
         ttk.Checkbutton(f, text="Overwrite", variable=self.overwrite).grid(
             row=r, column=6, sticky="w")
         r += 1
-        ttk.Checkbutton(f, text="16 bit (experimental)", variable=self.sixteen,
+        ttk.Checkbutton(f, text="16 bit", variable=self.sixteen,
                         command=lambda: self.tiff16.set(self.tiff16.get() or self.sixteen.get())).grid(
             row=r, column=0, sticky="w")
         ttk.Label(f, text="Focus").grid(row=r, column=1, sticky="e")
@@ -108,7 +108,7 @@ class App(ttk.Frame):
         ttk.Label(f, text="Resolution (dpi)").grid(row=r, column=3, sticky="e")
         ttk.Entry(f, textvariable=self.resolution, width=7).grid(row=r, column=4, sticky="w")
         r += 1
-        ttk.Checkbutton(f, text="Mirror all frames horizontally (default for this scanner)", variable=self.flip).grid(
+        ttk.Checkbutton(f, text="Mirror all frames horizontally", variable=self.flip).grid(
             row=r, column=3, columnspan=3, sticky="w")
         ttk.Checkbutton(f, text="Autofocus every frame", variable=self.autofocus_each).grid(
             row=r, column=6, sticky="w")
@@ -404,6 +404,12 @@ class App(ttk.Frame):
             msg = "\n\n".join(self.session.problems)
             self.session.problems = []
             self._append("error: " + msg)
+            left = self.session.unscanned
+            if left:
+                self.frames.set(_cli.format_frames(left))
+                self.calibrated = False
+                self._append(f"Frames field set to the missing frames ({self.frames.get()}); "
+                             "restart the scanner, then press Scan strip again.")
             messagebox.showerror("filmscan: scan problem", msg)
 
     def _rotate(self, frame: int, degrees: int) -> None:

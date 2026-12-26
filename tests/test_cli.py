@@ -280,10 +280,10 @@ def test_flip_mirrors_left_right(neg_frames, tmp_path):
     assert np.abs(_jpeg(both / "strip_01.jpg") - _jpeg(base / "strip_01.jpg")).mean() < 2
 
 
-def test_flip_is_the_default(neg_frames, tmp_path):
+def test_flip_is_off_by_default(neg_frames, tmp_path):
     a, b = tmp_path / "a", tmp_path / "b"
     cli.main(["scan", str(a), "--from-pnm", *map(str, neg_frames)])
-    cli.main(["scan", str(b), "--flip", "--from-pnm", *map(str, neg_frames)])
+    cli.main(["scan", str(b), "--no-flip", "--from-pnm", *map(str, neg_frames)])
     assert np.abs(_jpeg(a / "strip_01.jpg") - _jpeg(b / "strip_01.jpg")).mean() < 2
 
 
@@ -341,22 +341,24 @@ def test_backend_calibration_via_help(tmp_path, monkeypatch):
 def test_defaults_are_the_plain_command_line(tmp_path, capsys):
     cli.main(["scan", str(tmp_path), "--frames", "1", "--dry-run"])
     out = capsys.readouterr().out.strip()
-    assert out.startswith("scanimage --format=pnm --mode Color --resolution 2820 --frame 1")
-    assert "autofocus" not in out and "--focus" not in out
-    cli.main(["scan", str(tmp_path), "--frames", "1", "--dry-run", "--autofocus",
-              "--focus", "5", "--depth", "16"])
+    assert out.startswith('scanimage --format=pnm --mode 16bit Color --resolution 2820 --frame 1')
+    assert "--autofocus=yes" in out and "--focus" not in out
+    cli.main(["scan", str(tmp_path), "--frames", "1", "--dry-run", "--no-autofocus",
+              "--focus", "5", "--depth", "8"])
     out = capsys.readouterr().out
-    assert "16bit Color" in out and "--autofocus=yes" in out and "--focus 5" in out
+    assert "--mode Color" in out and "autofocus" not in out and "--focus 5" in out
 
 
 def test_gui_scan_args_defaults():
     from filmscan.guicommon import scan_args
     a = scan_args("Colour negative", "6", 95, "strip")
-    assert "--autofocus" not in a and a[a.index("--depth") + 1] == "8"
-    a = scan_args("Colour negative", "6", 95, "strip", autofocus=True, sixteen_bit=True,
+    assert "--autofocus" in a and a[a.index("--depth") + 1] == "16" and "--flip" not in a
+    a = scan_args("Colour negative", "6", 95, "strip", autofocus=False, sixteen_bit=False,
                   focus="-24", resolution="600")
-    assert "--autofocus" in a and a[a.index("--depth") + 1] == "16"
+    assert "--no-autofocus" in a and a[a.index("--depth") + 1] == "8"
     assert a[a.index("--focus") + 1] == "-24" and a[a.index("--resolution") + 1] == "600"
+    a = scan_args("Colour negative", "6", 95, "strip", autofocus_each=False)
+    assert "--no-autofocus-each-frame" in a
 
 
 def test_busy_scanner_is_retried_with_growing_waits(tmp_path, monkeypatch, capsys):
@@ -775,13 +777,13 @@ def test_autofocus_runs_once_and_its_focus_is_reused(tmp_path, monkeypatch, caps
         sys.stdout.buffer.write(b"P6\\n2 2\\n255\\n" + bytes(12))
         """)
     base = ["scan", str(tmp_path / "o"), "--frames", "3", "--scanimage", str(sc),
-            "--autofocus", "--pause", "0", "--keep-raw"]
+            "--no-autofocus-each-frame", "--pause", "0", "--keep-raw"]
     cli.main(base)
     lines = calls.read_text().splitlines()
     assert "--autofocus=yes" in lines[0] and "--focus" not in lines[0]
     assert all("--autofocus" not in l and "--focus -24" in l for l in lines[1:])
     calls.unlink()
-    cli.main(base[:2] + ["--name", "again"] + base[2:] + ["--autofocus-each-frame"])
+    cli.main(base[:2] + ["--name", "again"] + base[2:-4] + ["--pause", "0", "--keep-raw"])
     assert all("--autofocus=yes" in l for l in calls.read_text().splitlines())
 
 
@@ -830,3 +832,21 @@ def test_dust_option_cleans_the_jpeg(neg_frames, tmp_path):
     cli.main(["scan", str(b), "--dust", "0.7", "--from-pnm", str(p)])
     ja, jb = _jpeg(a / "strip_01.jpg"), _jpeg(b / "strip_01.jpg")
     assert not np.array_equal(ja, jb)
+
+
+def test_failed_strip_lists_the_frames_still_to_scan(tmp_path, capsys):
+    sc = _script(tmp_path, "scanimage", """\
+        a = sys.argv[1:]
+        if a == ["-L"]:
+            print("device `avision:libusb:001:031' is a MINOLTA FS-V3"); sys.exit(0)
+        if "--frame" in a and a[a.index("--frame") + 1] == "3":
+            sys.stderr.write("scanimage: sane_start: Error during device I/O\\n"); sys.exit(9)
+        sys.stdout.buffer.write(b"P6\\n16 16\\n255\\n" + bytes(range(256)) * 3)
+        """)
+    from filmscan.session import Session
+    s = Session()
+    s.acquire(["--frames", "5", "--scanimage", str(sc), "--pause", "0"], outdir=tmp_path / "o")
+    assert [n for n, _ in s.inputs] == [1, 2]
+    assert s.unscanned == [3, 4, 5] and "3-5" in s.problems[0]
+    assert cli.format_frames([1, 2, 3, 5, 7, 8]) == "1-3,5,7-8"
+    s.close()

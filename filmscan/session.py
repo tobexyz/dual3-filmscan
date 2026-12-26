@@ -36,6 +36,7 @@ class Session:
         self.adjust: dict[int, Adjust] = {}
         self._small: dict = {}
         self.problems: list[str] = []
+        self.unscanned: list[int] = []
         self.previews: dict[int, Path] = {}
         # set when the raw scans are written straight into the output folder
         self.raw_outdir: Path | None = None
@@ -59,6 +60,7 @@ class Session:
         self.args = args
         self.raw_outdir = None
         self.problems = []
+        self.unscanned = []
         self.numbers = None
         self.rotation = {}
         self.flipped = set()
@@ -101,7 +103,7 @@ class Session:
                 on_preview(n)
 
         self.inputs = run_scan(args, rawdir, log, cancelled, self.numbers, frame_done,
-                               self.problems)
+                               self.problems, self.unscanned)
         if not self.inputs:
             raise ValueError("no frame could be scanned")
 

@@ -109,8 +109,12 @@ class MainWindow(QMainWindow):
         self.keep_raw.setChecked(True)
         self.tiff16 = QCheckBox("Also write 16 bit TIFF")
         self.autofocus = QCheckBox("Autofocus")
-        self.autofocus_each = QCheckBox("Autofocus every frame (default: once, on frame 1)")
-        self.sixteen = QCheckBox("16 bit scan (experimental)")
+        self.autofocus_each = QCheckBox("Autofocus every frame (off: once, on frame 1)")
+        self.autofocus.setChecked(True)
+        self.autofocus_each.setChecked(True)
+        self.sixteen = QCheckBox("16 bit scan")
+        self.sixteen.setChecked(True)
+        self.tiff16.setChecked(True)
         self.sixteen.setToolTip("Scan with --mode '16bit Color' (16 bit per channel). "
                                 "Also ticks the 16 bit TIFF output.")
         self.sixteen.toggled.connect(lambda on: self.tiff16.setChecked(on or self.tiff16.isChecked()))
@@ -118,10 +122,10 @@ class MainWindow(QMainWindow):
         self.focus.setPlaceholderText("manual focus value, empty = default")
         self.resolution = QLineEdit("2820")
         self.overwrite = QCheckBox("Allow overwriting existing files")
-        self.flip_check = QCheckBox("Mirror all frames horizontally (default for this scanner)")
+        self.flip_check = QCheckBox("Mirror all frames horizontally")
         self.calib_check = QCheckBox("Calibrate at start and before the first scan")
         self.calib_check.setChecked(True)
-        self.flip_check.setChecked(True)
+        self.flip_check.setChecked(False)
 
         self.scanner_label = QLabel("not checked yet")
         self.scanner_label.setWordWrap(True)
@@ -434,7 +438,17 @@ class MainWindow(QMainWindow):
             msg = "\n\n".join(self.session.problems)
             self.session.problems = []
             self._append("error: " + msg)
+            self._after_failed_strip()
             QMessageBox.critical(self, "filmscan: scan problem", msg)
+
+    def _after_failed_strip(self) -> None:
+        """The unit usually needs a power cycle: prepare the rescan of the missing frames."""
+        left = self.session.unscanned
+        if left:
+            self.frames.setText(_cli.format_frames(left))
+            self.calibrated = False     # calibrate again after the restart
+            self._append(f"Frames field set to the missing frames ({self.frames.text()}); "
+                         "restart the scanner, then press Scan strip again.")
 
     def _current_frame(self) -> int | None:
         item = self.thumbs.currentItem()

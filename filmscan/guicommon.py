@@ -22,10 +22,10 @@ FILMS = {"Colour negative": "color-neg", "B&W negative": "bw-neg", "Slide": "sli
 
 def scan_args(film_label: str, frames: str, quality: int, name: str,
               start: str = "", overwrite: bool = False, keep_raw: bool = False,
-              tiff16: bool = False, autofocus: bool = False,
-              autofocus_each: bool = False,
-              pnm_files: list[str] | None = None, flip: bool = True,
-              sixteen_bit: bool = False, focus: str = "",
+              tiff16: bool = False, autofocus: bool = True,
+              autofocus_each: bool = True,
+              pnm_files: list[str] | None = None, flip: bool = False,
+              sixteen_bit: bool = True, focus: str = "",
               resolution: str = "") -> list[str]:
     """GUI choices as `filmscan scan` options, so the CLI parser is the one
     place that knows defaults and validation."""
@@ -39,10 +39,9 @@ def scan_args(film_label: str, frames: str, quality: int, name: str,
         a.append("--keep-raw")
     if tiff16:
         a.append("--tiff16")
-    if autofocus:
-        a.append("--autofocus")
-        if autofocus_each:
-            a.append("--autofocus-each-frame")
+    a.append("--autofocus" if autofocus else "--no-autofocus")
+    if autofocus and not autofocus_each:
+        a.append("--no-autofocus-each-frame")
     if focus.strip():
         a += ["--focus", focus.strip()]
     if resolution.strip():
@@ -74,12 +73,12 @@ Quick guide — Minolta Dimage Scan Dual III
 4. When asked, insert the film holder with the strip.
 5. Choose the film type (colour negative, B&W negative, slide), the frames to
    scan (6, 1-4 or 2,5), the output folder and the file prefix.
-6. Press "Scan strip". Defaults: no autofocus (tick it to try it, or give a manual
-   "Focus" value), 8 bit ("16 bit" is experimental). This takes one to two minutes per frame. Cancel stops after the current frame.
+6. Press "Scan strip". Defaults: autofocus on every frame, 16 bit
+   (untick them for a plain 8 bit scan, or give a manual "Focus" value). This takes one to two minutes per frame. Cancel stops after the current frame.
 7. Check the thumbnails. Turn frames that are the wrong way round with the
    rotate buttons. If text or signs in the picture are MIRRORED, the film lay
    the wrong way round: use the flip button (mirror left-right) on that frame.
-   All frames are mirrored by default; untick "Mirror all frames" to turn that off.
+   Tick "Mirror all frames" in the settings if every frame is mirrored.
 8. Press "Save JPEGs". Existing files are never overwritten silently.
 
 If a scan hangs: the log shows the exact scanimage command; it is stopped

@@ -129,7 +129,8 @@ def test_qt_calibration_before_first_scan(qapp, monkeypatch):
     import filmscan.gui_qt as g
     monkeypatch.setattr(g, "run_backend_calibration", lambda log, cancelled=None: order.append("cal"))
     w = MainWindow()
-    assert w.calib_check.isChecked() and not w.autofocus.isChecked()   # proven sequence by default
+    assert w.calib_check.isChecked() and w.autofocus.isChecked() and w.autofocus_each.isChecked()
+    assert w.sixteen.isChecked() and not w.flip_check.isChecked()
     monkeypatch.setattr(w, "_acquire", lambda: order.append("scan"))
     monkeypatch.setattr(w, "_tell_insert_holder", lambda: order.append("insert"))
     answers = iter(["cancel", "go"])
@@ -180,11 +181,12 @@ def test_qt_guide(qapp, monkeypatch):
 def test_qt_16bit_checkbox_ticks_tiff(qapp):
     from filmscan.gui_qt import MainWindow
     w = MainWindow()
-    assert not w.sixteen.isChecked() and w.sixteen.isEnabled()
-    w.sixteen.setChecked(True)
-    assert w.tiff16.isChecked()
+    assert w.sixteen.isChecked() and w.sixteen.isEnabled() and w.tiff16.isChecked()
+    w.tiff16.setChecked(False)
     w.sixteen.setChecked(False)
-    assert w.tiff16.isChecked()           # an explicit TIFF choice stays
+    assert not w.tiff16.isChecked()
+    w.sixteen.setChecked(True)
+    assert w.tiff16.isChecked()           # 16 bit ticks the TIFF
     w.close()
 
 

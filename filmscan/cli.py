@@ -48,6 +48,18 @@ def parse_frames(spec: str) -> list[int]:
     return sorted(set(out))
 
 
+def format_frames(frames: list[int]) -> str:
+    """[1, 2, 3, 5] -> '1-3,5' (the inverse of parse_frames)."""
+    out, i, fs = [], 0, sorted(frames)
+    while i < len(fs):
+        j = i
+        while j + 1 < len(fs) and fs[j + 1] == fs[j] + 1:
+            j += 1
+        out.append(str(fs[i]) if i == j else f"{fs[i]}-{fs[j]}")
+        i = j + 1
+    return ",".join(out)
+
+
 def parse_rotate_frame(spec: str) -> tuple[int, int]:
     try:
         n, deg = spec.split(":")
@@ -92,15 +104,16 @@ def build_parser() -> argparse.ArgumentParser:
                    help="SANE device name (default: $FILMSCAN_DEVICE, else detected "
                         "with `scanimage -L`: the Minolta, else the first avision device)")
     g.add_argument("--resolution", type=int, default=2820)
-    g.add_argument("--depth", choices=["auto", "16", "8"], default="8",
-                   help="8: --mode Color (default); 16: --mode '16bit Color' (not verified "
-                        "on the Dual III yet); auto: 16 bit, 8 bit if the mode is refused")
-    g.add_argument("--autofocus", action=argparse.BooleanOptionalAction, default=False,
-                   help="pass --autofocus=yes to the backend (default off: the plain "
-                        "command line sequence --mode/--resolution/--frame is the proven one)")
-    g.add_argument("--autofocus-each-frame", action="store_true",
-                   help="run the autofocus for every frame (default: once, on the first "
-                        "scanned frame; the value it found is then reused as --focus)")
+    g.add_argument("--depth", choices=["auto", "16", "8"], default="16",
+                   help="16: --mode '16bit Color' (default); 8: --mode Color; "
+                        "auto: 16 bit, 8 bit if the mode is refused")
+    g.add_argument("--autofocus", action=argparse.BooleanOptionalAction, default=True,
+                   help="pass --autofocus=yes to the backend (default on; "
+                        "--no-autofocus for the plain scan without focusing)")
+    g.add_argument("--autofocus-each-frame", action=argparse.BooleanOptionalAction, default=True,
+                   help="run the autofocus for every frame (default); "
+                        "--no-autofocus-each-frame focuses once, on the first scanned frame, "
+                        "and reuses the value it found as --focus")
     g.add_argument("--focus", type=int, metavar="N",
                    help="manual focus value (--focus N of the backend)")
     g.add_argument("--pause", type=float, default=10.0, metavar="S",
@@ -138,7 +151,7 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--rotate-frame", action="append", type=parse_rotate_frame,
                    default=[], metavar="N:DEG",
                    help="extra rotation of frame N, e.g. 3:180 (repeatable)")
-    d.add_argument("--flip", action=argparse.BooleanOptionalAction, default=True,
+    d.add_argument("--flip", action=argparse.BooleanOptionalAction, default=False,
                    help="mirror all frames left-right (after rotating); on by "
                         "default because the holder lies emulsion side down on "
                         "this scanner, --no-flip turns it off")
@@ -206,7 +219,8 @@ def run_scan(args: argparse.Namespace, rawdir: Path,
              log=lambda m: print(m, file=sys.stderr),
              cancelled=lambda: False,
              numbers: dict[int, int] | None = None,
-             on_frame=None, problems: list[str] | None = None) -> list[tuple[int, Path]]:
+             on_frame=None, problems: list[str] | None = None,
+             unscanned: list[int] | None = None) -> list[tuple[int, Path]]:
     """Scan the frames of `args`. `on_frame(n, path)` is called right after
     each successfully scanned frame (the GUI shows it at once)."""
     device = args.device
@@ -274,9 +288,15 @@ def run_scan(args: argparse.Namespace, rawdir: Path,
                     # prolongs the hang, so the whole strip stops here
                     log(f"frame {n}: {msg}")
                     log(NOT_RESPONDING_HELP)
+                    left = [f for f in args.frames if f not in {g for g, _ in got}]
+                    if unscanned is not None:
+                        unscanned[:] = left
                     if problems is not None:
                         problems.append(f"Frame {n} failed, the strip was stopped: "
-                                        f"{last_line(msg)}\n\n{NOT_RESPONDING_HELP}")
+                                        f"{last_line(msg)}\n\n{NOT_RESPONDING_HELP}\n"
+                                        f"Frames still to scan: {format_frames(left)} "
+                                        "(the finished frames are kept; numbering continues)")
+                    log(f"frames still to scan: {format_frames(left)}")
                     if not got:
                         raise ScannerNotResponding(NOT_RESPONDING_HELP) from exc
                     return got           # keep what is already scanned
@@ -298,6 +318,8 @@ def run_scan(args: argparse.Namespace, rawdir: Path,
         if on_frame:
             with KeepAlive(args.scanimage, settings.device):   # the preview can take a while
                 on_frame(n, out)
+    if unscanned is not None and not args.dry_run:
+        unscanned[:] = [f for f in args.frames if f not in {g for g, _ in got}]
     return got
 
 

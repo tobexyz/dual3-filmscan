@@ -195,7 +195,7 @@ scanner firmware (`DS_Dual3.BIN`), USB captures or personal scans.
 
 ## Orientation and progressive results
 
-All frames are mirrored left-right by default (the holder lies emulsion side down on this scanner); use `--no-flip`, or untick "Mirror all frames" in the GUIs, to turn that off. `--flip-frame N` toggles one frame, the GUI has a per-frame flip button.
+Frames are not mirrored by default; use `--flip`, or tick "Mirror all frames" in the GUIs, to mirror all of them. `--flip-frame N` toggles one frame, the GUI has a per-frame flip button.
 
 Every frame is developed completely (JPEG, optional 16 bit TIFF) right after it was scanned, with film base and levels taken from that frame alone; the outer 8 % of the frame (rebate, holder edge) is ignored for the statistics. There is no second pass at the end. `--levels strip` restores the old behaviour (one strip-wide base and levels, developed at the end). `--headroom` (default 0.10) keeps highlights below white, `--exposure EV` shifts the brightness.
 
