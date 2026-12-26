@@ -133,14 +133,33 @@ def test_qt_calibration_before_first_scan(qapp, monkeypatch):
     assert w.sixteen.isChecked() and not w.flip_check.isChecked()
     monkeypatch.setattr(w, "_acquire", lambda: order.append("scan"))
     monkeypatch.setattr(w, "_tell_insert_holder", lambda: order.append("insert"))
-    answers = iter(["cancel", "go"])
-    monkeypatch.setattr(w, "_ask_remove_holder", lambda: next(answers))
-    w._scan()                       # cancelled: nothing runs, still uncalibrated
-    assert order == [] and not w.calibrated
+    offers = iter(["cancel", "calibrate"])
+    offered = []
+    monkeypatch.setattr(w, "_offer_calibration", lambda: (offered.append(1), next(offers))[1])
+    monkeypatch.setattr(w, "_ask_remove_holder", lambda: "go")
+    w._scan()                       # offered, cancelled: nothing runs, still uncalibrated
+    assert order == [] and not w.calibrated and len(offered) == 1
     w._scan()                       # calibrate, ask for the holder, then scan
     pump(qapp, lambda: order == ["cal", "insert", "scan"])
     w._scan()                       # calibrated once per session
-    assert order[-1] == "scan" and order.count("cal") == 1
+    assert order[-1] == "scan" and order.count("cal") == 1 and len(offered) == 2
+    w.close()
+
+
+def test_qt_scan_without_calibrating_and_startup_does_not_calibrate(qapp, monkeypatch):
+    import filmscan.gui_qt as g
+    from filmscan.gui_qt import MainWindow
+    calls = []
+    monkeypatch.setattr(g, "find_scanner", lambda: "avision:libusb:001:031")
+    monkeypatch.setattr(g, "run_backend_calibration", lambda log, cancelled=None: calls.append("cal"))
+    w = MainWindow()
+    monkeypatch.setattr(w, "_acquire", lambda: calls.append("scan"))
+    monkeypatch.setattr(w, "_offer_calibration", lambda: "scan")
+    w.startup_check()
+    pump(qapp, lambda: w.scanner_label.text() == "avision:libusb:001:031" and not w.busy)
+    assert calls == [] and "not calibrated yet" in w.log.toPlainText()
+    w._scan()                       # chosen: scan without calibrating
+    assert calls == ["scan"]
     w.close()
 
 
@@ -154,8 +173,10 @@ def test_qt_skip_and_disabled_calibration(qapp, monkeypatch):
     monkeypatch.setattr(w, "_acquire", lambda: order.append("scan"))
     monkeypatch.setattr(w, "_ask_remove_holder", lambda: "skip")
     w.startup_check()
+    pump(qapp, lambda: w.scanner_label.text() == "avision:libusb:001:031" and not w.busy)
+    w._calibrate()
     pump(qapp, lambda: w.calibrated and not w.busy)
-    assert w.scanner_label.text() == "avision:libusb:001:031" and order == []
+    assert order == []
     w2 = MainWindow()
     monkeypatch.setattr(w2, "_acquire", lambda: order.append("scan2"))
     w2.calib_check.setChecked(False)
@@ -249,6 +270,7 @@ def test_qt_gui_flow_never_overlaps_scanimage_runs(qapp, tmp_path, monkeypatch):
     w.outdir.setText(str(tmp_path / "out"))
     w.frames.setText("1")
     monkeypatch.setattr(w, "_ask_remove_holder", lambda: "go")
+    monkeypatch.setattr(w, "_offer_calibration", lambda: "calibrate")
     monkeypatch.setattr(w, "_tell_insert_holder", lambda: None)
     w._refresh_device()
     pump(qapp, lambda: not w.busy)
@@ -428,6 +450,7 @@ def test_qt_no_holder_and_cancel_never_starts_the_keepalive(qapp, monkeypatch):
     monkeypatch.setattr(g, "check_holder", lambda log, cancelled=None: False)
     w = MainWindow()
     monkeypatch.setattr(w, "_ask_remove_holder", lambda: "go")
+    monkeypatch.setattr(w, "_offer_calibration", lambda: "calibrate")
     monkeypatch.setattr(w, "_tell_insert_holder", lambda: None)
     monkeypatch.setattr(w, "_ask_no_holder", lambda: False)
     ran = []

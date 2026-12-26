@@ -89,6 +89,9 @@ def test_gui_calibration_before_first_scan(root, monkeypatch):
     app = App(root)
     app.calib.set(True)
     monkeypatch.setattr(app, "_acquire", lambda: order.append("scan"))
+    offers = iter(["cancel", "calibrate"])
+    monkeypatch.setattr(app, "_offer_calibration", lambda: next(offers))
+    monkeypatch.setattr(app, "_ask_remove_holder", lambda: "go")
     app._scan()
     assert order == [] and not app.calibrated
     app._scan()
@@ -108,8 +111,10 @@ def test_gui_startup_detects_scanner_then_calibrates(root, monkeypatch):
     app = g.App(root)
     app.calib.set(True)
     app.startup_check()
+    _pump(app, root, lambda: order == ["find"] and not app.busy)
+    assert app.scanner.get() == "avision:libusb:001:031" and not app.calibrated
+    app._calibrate()
     _pump(app, root, lambda: order == ["find", "cal", "insert"] and not app.busy)
-    assert app.scanner.get() == "avision:libusb:001:031"
 
 
 def test_gui_keepalive_runs_after_calibration_until_the_scan(root, monkeypatch):
@@ -203,6 +208,7 @@ def test_gui_no_holder_means_no_keepalive_and_no_scan(root, monkeypatch):
     monkeypatch.setattr(gui_tk, "check_holder", lambda log, cancelled=None: False)
     app = App(root)
     monkeypatch.setattr(app, "_ask_remove_holder", lambda: "go")
+    monkeypatch.setattr(app, "_offer_calibration", lambda: "calibrate")
     monkeypatch.setattr(app, "_tell_insert_holder", lambda: None)
     monkeypatch.setattr(app, "_ask_no_holder", lambda: False)
     ran = []

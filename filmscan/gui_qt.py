@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 
 from . import cli as _cli
 from . import device
-from .guicommon import (CAL_INSERT_BUTTON, CAL_INSERT_TEXT, CAL_NOHOLDER_TEXT, check_holder, CAL_REMOVE_TEXT, CAL_REMOVE_TITLE, FILMS,
+from .guicommon import (CAL_INSERT_BUTTON, CAL_INSERT_TEXT, CAL_NOHOLDER_TEXT, check_holder, CAL_REMOVE_TEXT, CAL_OFFER_TEXT, CAL_REMOVE_TITLE, FILMS,
                         GUIDE, GUIDE_TITLE, SETTLE_SECONDS, find_scanner,
                         make_keepalive, run_backend_calibration, scan_args)
 from .pipeline import Adjust
@@ -215,7 +215,7 @@ class MainWindow(QMainWindow):
         self.dust_spin.setToolTip("Dust and scratch removal for all frames (0 = off). The slider "
                                   "below the preview overrides it per frame.")
         self.flip_check = QCheckBox("Mirror all frames horizontally")
-        self.calib_check = QCheckBox("Calibrate at start and before the first scan")
+        self.calib_check = QCheckBox("Offer to calibrate when Scan is pressed and the scanner is not calibrated yet")
         self.calib_check.setChecked(True)
         self.flip_check.setChecked(False)
 
@@ -255,6 +255,9 @@ class MainWindow(QMainWindow):
 
         self.btn_scan = QPushButton("Scan strip")
         self.btn_scan.clicked.connect(self._scan)
+        self.btn_calibrate = QPushButton("Calibrate scanner")
+        self.btn_calibrate.setToolTip("Once after every power-on, with the holder OUT of the scanner")
+        self.btn_calibrate.clicked.connect(lambda _=False: self._calibrate())
         self.btn_single = QPushButton("Scan one frame")
         self.btn_single.setToolTip("Scan only the frame chosen next to 'Single frame'")
         self.btn_single.clicked.connect(self._scan_single)
@@ -270,7 +273,8 @@ class MainWindow(QMainWindow):
 
         left = QVBoxLayout()
         left.addWidget(box)
-        for b in (self.btn_scan, self.btn_single, self.btn_load, self.btn_cancel, self.btn_save):
+        for b in (self.btn_calibrate, self.btn_scan, self.btn_single, self.btn_load,
+                  self.btn_cancel, self.btn_save):
             left.addWidget(b)
         left.addStretch(1)
         left_w = QWidget()
@@ -423,7 +427,7 @@ class MainWindow(QMainWindow):
 
     def _set_busy(self, busy: bool) -> None:
         self.busy = busy
-        for w in (self.btn_scan, self.btn_single, self.btn_load):
+        for w in (self.btn_calibrate, self.btn_scan, self.btn_single, self.btn_load):
             w.setEnabled(not busy)
         for a in self.scanner_actions:
             a.setEnabled(not busy)
@@ -466,9 +470,23 @@ class MainWindow(QMainWindow):
         self._single = single if isinstance(single, int) and not isinstance(single, bool) and single else None
         self.pnm_files = []
         if self.calib_check.isChecked() and not self.calibrated:
-            self._calibration_flow(self._acquire)
-        else:
-            self._acquire()
+            choice = self._offer_calibration()
+            if choice == "cancel":
+                self._single = None
+                return
+            if choice == "calibrate":
+                self._calibration_flow(self._acquire)
+                return
+        self._acquire()
+
+    def _offer_calibration(self) -> str:
+        """'calibrate', 'scan' (without calibrating) or 'cancel'."""
+        box = QMessageBox(QMessageBox.Question, CAL_REMOVE_TITLE, CAL_OFFER_TEXT, parent=self)
+        yes = box.addButton("Calibrate now", QMessageBox.AcceptRole)
+        no = box.addButton("Scan without calibrating", QMessageBox.DestructiveRole)
+        box.addButton(QMessageBox.Cancel)
+        box.exec()
+        return "calibrate" if box.clickedButton() is yes else "scan" if box.clickedButton() is no else "cancel"
 
     def _load(self) -> None:
         self._single = None
@@ -860,11 +878,12 @@ class MainWindow(QMainWindow):
 
     def startup_check(self) -> None:
         """Called once after the window is shown."""
-        def calibrate() -> None:
-            if self.calib_check.isChecked() and not self.calibrated and not self.busy:
-                self._calibration_flow(self._ready_hint)
+        def hint() -> None:
+            if not self.calibrated and not self.busy:
+                self._append("The scanner is not calibrated yet. Change the settings, then press "
+                             "Scan (it offers to calibrate) or press 'Calibrate scanner' first.")
 
-        self._refresh_device(calibrate)
+        self._refresh_device(hint)
 
     def closeEvent(self, ev) -> None:  # noqa: N802
         self._stop_keepalive()

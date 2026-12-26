@@ -73,8 +73,8 @@ Quick guide — Minolta Dimage Scan Dual III
 3. Take the film holder OUT. Calibration reads the dark and white reference
    without film (the scanner itself recalibrates with the holder removed).
    The backend calibrates the scanner when it opens it with an empty
-   holder: Scanner > Calibrate does that. Optionally tick "Calibrate at start
-   and before the first scan" (off by default) to be asked automatically.
+   holder: Press "Calibrate scanner" (or Scanner > Calibrate) for that
+   (or let Scan offer it when the scanner is not calibrated yet).
 4. When asked, insert the film holder with the strip.
 5. Choose the film type (colour negative, B&W negative, slide), the frames to
    scan (6, 1-4 or 2,5), the output folder and the file prefix.
@@ -97,6 +97,10 @@ something fails, the full scanner output of the last scan is in
 """
 
 CAL_REMOVE_TITLE = "Calibration"
+CAL_OFFER_TEXT = ("The scanner has not been calibrated since filmscan started. It must be "
+                  "calibrated once after every power-on, with the film holder taken OUT. "
+                  "Calibrate now (you will be asked to remove and re-insert the holder), "
+                  "or scan without calibrating if that was already done.")
 CAL_REMOVE_TEXT = ("Remove the film holder from the scanner, then press "
                    "\"Calibrate\". The dark and white reference is read without film.\n\n"
                    "Nothing is stored in the scanner. You can skip this step.")
