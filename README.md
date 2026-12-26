@@ -222,7 +222,7 @@ The GUIs also have a "Dust removal" setting (applied to every frame, including t
 ## Never scan without a holder
 
 A scan without a film holder hangs the unit (power cycle needed). So:
-- After the calibration the GUIs ask you to insert the holder and to press "Holder inserted, continue" **only when it is in**; there is no timer any more that starts the scan on its own. The CLI waits for Enter (`--calibrate`).
+- In the GUIs, "Calibrate scanner" only calibrates (holder out) and then says the scanner is ready; nothing else happens, so you can set everything up in peace. When you press Scan, the holder is checked first (no holder: warning with *Check again* / *Cancel*), then the rest of the 20 s settle time since the calibration is waited with keep-alive pings, then the scan starts. If Scan itself offers to calibrate, you are asked to put the holder back in before the check. The CLI waits for Enter (`--calibrate`).
 - filmscan then looks whether the unit really sees the holder (a plain `scanimage --help`: with a holder the backend reports "film holder is inserted"; without one it would run its empty-holder calibration). If none is detected it asks again instead of going on. Keep-alive pings start only after that, and the 20 s settle time after it.
 - Every scan also checks the holder before the first frame and stops with a clear message if there is none (`--no-holder-check` turns that off).
 
@@ -233,6 +233,14 @@ frames 1..3). The holder check, calibration and autofocus work as for a strip
 (autofocus runs for that frame unless `--focus N` is given). By default the
 picture gets the next free number and nothing is overwritten; add `--replace`
 to redo a picture: frame N then replaces `<prefix>_<N>` (with `--start S`,
-frame N replaces `<prefix>_<N+S-1>`). In both GUIs: set *Single frame*, tick
+frame N replaces `<prefix>_<N+S-1>`).
+
+GUI layout (Qt and Tk): the settings are grouped as *Scanner* (status, Refresh,
+Calibrate scanner), *Film* (type, and the choice **Whole strip** with a frames
+field or **Single frame** with a frame number), *Output*, *Scan quality* and
+*Development* (rotate, mirror, dust). One scan button follows the choice
+("Scan strip" / "Scan frame 3"). Rarely needed options are folded under
+*Advanced*: fixed focus, replace the existing picture (single frame), allow
+overwriting files, and the offer to calibrate before scanning. In both GUIs: set *Single frame*, tick
 *Replace the existing picture of that frame* if wanted, and press *Scan one
 frame*. The thumbnail list then shows only the new scan.

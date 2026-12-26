@@ -97,6 +97,8 @@ something fails, the full scanner output of the last scan is in
 """
 
 CAL_REMOVE_TITLE = "Calibration"
+CAL_READY_TEXT = ("The scanner is ready. Nothing happens now: change the settings, insert the "
+                  "film holder with the strip, then press Scan. The holder is checked when you do.")
 CAL_OFFER_TEXT = ("The scanner has not been calibrated since filmscan started. It must be "
                   "calibrated once after every power-on, with the film holder taken OUT. "
                   "Calibrate now (you will be asked to remove and re-insert the holder), "

@@ -7,6 +7,7 @@ are only touched from the GUI thread: the worker talks to it via signals.
 from __future__ import annotations
 
 import sys
+import time
 import threading
 from pathlib import Path
 from typing import Callable
@@ -21,7 +22,7 @@ from PySide6.QtWidgets import (
 
 from . import cli as _cli
 from . import device
-from .guicommon import (CAL_INSERT_BUTTON, CAL_INSERT_TEXT, CAL_NOHOLDER_TEXT, check_holder, CAL_REMOVE_TEXT, CAL_OFFER_TEXT, CAL_REMOVE_TITLE, FILMS,
+from .guicommon import (CAL_INSERT_BUTTON, CAL_INSERT_TEXT, CAL_NOHOLDER_TEXT, check_holder, CAL_REMOVE_TEXT, CAL_OFFER_TEXT, CAL_READY_TEXT, CAL_REMOVE_TITLE, FILMS,
                         GUIDE, GUIDE_TITLE, SETTLE_SECONDS, find_scanner,
                         make_keepalive, run_backend_calibration, scan_args)
 from .pipeline import Adjust
@@ -157,6 +158,7 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.calibrated = False   # calibrated or skipped in this session
+        self._calibrated_at: float | None = None
         self.setWindowTitle("filmscan — Minolta Dimage Scan Dual III")
         self.session = Session()
         self.busy = False
@@ -242,6 +244,10 @@ class MainWindow(QMainWindow):
         self.scanner_label.setMinimumHeight(36)
         sc_box, sc = group("Scanner")
         sc.addRow(self.scanner_label)
+        self.cal_status = QLabel("")
+        self.cal_status.setWordWrap(True)
+        self.cal_status.setStyleSheet("font-weight: bold;")
+        sc.addRow(self.cal_status)
         btns = QHBoxLayout()
         btns.addWidget(self.btn_refresh)
         btns.addWidget(self.btn_calibrate)
@@ -536,9 +542,13 @@ class MainWindow(QMainWindow):
                 self._single = None
                 return
             if choice == "calibrate":
-                self._calibration_flow(self._acquire)
+                self._calibration_flow(self._check_and_acquire, ask_insert=True)
                 return
-        self._acquire()
+        self._check_and_acquire()
+
+    def _check_and_acquire(self) -> None:
+        """Strip/frame scans only start after the unit has seen the holder."""
+        self._verify_holder(self._acquire)
 
     def _offer_calibration(self) -> str:
         """'calibrate', 'scan' (without calibrating) or 'cancel'."""
@@ -560,6 +570,7 @@ class MainWindow(QMainWindow):
 
     def _acquire(self) -> None:
         self._stop_keepalive()
+        self.cal_status.setText("")
         extra = self._extra_args()
         self._single = None
         out = Path(self.outdir.text()).expanduser()
@@ -642,6 +653,7 @@ class MainWindow(QMainWindow):
         if left:
             self.frames.setText(_cli.format_frames(left))
             self.calibrated = False     # calibrate again after the restart
+            self.cal_status.setText("")
             self._append(f"Frames field set to the missing frames ({self.frames.text()}); "
                          "restart the scanner, then press Scan strip again.")
 
@@ -836,7 +848,8 @@ class MainWindow(QMainWindow):
         """Diagnostic: the libusb helper that reads and prints the raw data."""
         self._calibration_flow(self._ready_hint, raw=True)
 
-    def _calibration_flow(self, then: Callable[[], None], raw: bool = False) -> None:
+    def _calibration_flow(self, then: Callable[[], None], raw: bool = False,
+                          ask_insert: bool = False) -> None:
         self._stop_keepalive()
         """Ask to remove the holder, read the calibration data, ask to insert
         the holder again; then call `then`. Cancel stops everything, skip
@@ -846,6 +859,7 @@ class MainWindow(QMainWindow):
             return
         if ans == "skip":
             self.calibrated = True
+            self._calibrated_at = None
             self._append("calibration skipped")
             then()
             return
@@ -854,11 +868,10 @@ class MainWindow(QMainWindow):
         def done() -> None:
             self.calibrated = True
             self._append("calibration data read.")
-            self._tell_insert_holder()
-            if raw:
-                self._settle(then)
-            else:
-                self._verify_holder(then)
+            if ask_insert:      # started from Scan: the holder has to go in before it can scan
+                self._tell_insert_holder()
+            self._calibrated_at = time.monotonic()
+            then()
 
         if raw:
             work = lambda: device.read_calibration(sig.emit, cancelled=self.cancel.is_set)  # noqa: E731
@@ -905,13 +918,11 @@ class MainWindow(QMainWindow):
             if state and state[0] is False:
                 self._append("no film holder detected")
                 if self._ask_no_holder():
-                    self._tell_insert_holder()
                     self._verify_holder(then)
                 return
             self._append("film holder detected" if state and state[0] else
                          "holder check: unknown, continuing")
-            self._start_keepalive()
-            self._settle(then)
+            self._settle_remaining(then)
 
         self._run(work, done)
 
@@ -924,16 +935,34 @@ class MainWindow(QMainWindow):
         return box.clickedButton() is retry
 
     def _ready_hint(self) -> None:
-        self._append("Ready. Press 'Scan strip' to start the scan (the scanner is kept awake until "
-                     "then, at most 10 minutes; nothing scans by itself).")
+        """No dialog: a status line, the window stays usable for the settings."""
+        msg = "Calibrated. Insert the holder, then press Scan."
+        self.cal_status.setText(msg)
+        self._append(msg)
+        self._tell_ready()
 
-    def _settle(self, then: Callable[[], None]) -> None:
-        """Give the unit time after the holder was inserted (proven sequence)."""
+    def _tell_ready(self) -> None:
+        QMessageBox.information(self, CAL_REMOVE_TITLE, CAL_READY_TEXT)
+
+    def _settle_remaining(self, then: Callable[[], None]) -> None:
+        """The unit needs SETTLE_SECONDS after the calibration (proven sequence); whatever is
+        left of it is waited here, with keep-alive pings, now that the holder is known to be in."""
+        at = self._calibrated_at
+        left = SETTLE_SECONDS - (time.monotonic() - at) if at is not None else 0
+        if left <= 0:
+            then()
+            return
+        self._start_keepalive()
+        self._settle(then, left)
+
+    def _settle(self, then: Callable[[], None], seconds: float | None = None) -> None:
+        """Give the unit time after calibration and holder (proven sequence)."""
         sig = self.worker.log
+        secs = SETTLE_SECONDS if seconds is None else seconds
 
         def work() -> None:
-            sig.emit(f"waiting {SETTLE_SECONDS} s for the unit to settle")
-            _cli.sleep_cancellable(SETTLE_SECONDS, self.cancel.is_set)
+            sig.emit(f"waiting {secs:.0f} s for the unit to settle")
+            _cli.sleep_cancellable(secs, self.cancel.is_set)
 
         self._run(work, then)
 

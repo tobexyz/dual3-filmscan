@@ -101,6 +101,7 @@ def test_qt_scanner_menu(qapp, tmp_path, monkeypatch):
     w = MainWindow()
     monkeypatch.setattr(w, "_ask_remove_holder", lambda: answer[0])
     monkeypatch.setattr(w, "_tell_insert_holder", lambda: calls.append(("insert",)))
+    monkeypatch.setattr(w, "_tell_ready", lambda: calls.append(("ready",)))
     w._firmware_file()
     assert all(not a.isEnabled() for a in w.scanner_actions)   # busy
     pump(qapp, lambda: not w.busy)
@@ -111,7 +112,7 @@ def test_qt_scanner_menu(qapp, tmp_path, monkeypatch):
     answer[0] = "go"
     w._calibrate()
     pump(qapp, lambda: not w.busy and len(calls) == 4)
-    assert calls[2:] == [("cal",), ("insert",)] and w.calibrated
+    assert calls[2:] == [("cal",), ("ready",)] and w.calibrated      # nothing else happens
     assert not errors and calls[0] == ("fw", tmp_path / "f.bin") and calls[1] == ("fw", tmp_path)
     assert "dark ok" in w.log.toPlainText()
     monkeypatch.setattr(device, "read_calibration", lambda log, **kw: (_ for _ in ()).throw(
@@ -152,14 +153,15 @@ def test_qt_scan_without_calibrating_and_startup_does_not_calibrate(qapp, monkey
     calls = []
     monkeypatch.setattr(g, "find_scanner", lambda: "avision:libusb:001:031")
     monkeypatch.setattr(g, "run_backend_calibration", lambda log, cancelled=None: calls.append("cal"))
+    monkeypatch.setattr(g, "check_holder", lambda log, cancelled=None: calls.append("check") or True)
     w = MainWindow()
     monkeypatch.setattr(w, "_acquire", lambda: calls.append("scan"))
     monkeypatch.setattr(w, "_offer_calibration", lambda: "scan")
     w.startup_check()
     pump(qapp, lambda: w.scanner_label.text() == "avision:libusb:001:031" and not w.busy)
     assert calls == [] and "not calibrated yet" in w.log.toPlainText()
-    w._scan()                       # chosen: scan without calibrating
-    assert calls == ["scan"]
+    w._scan()                       # chosen: scan without calibrating (holder is still checked)
+    pump(qapp, lambda: calls == ["check", "scan"])
     w.close()
 
 
@@ -172,6 +174,7 @@ def test_qt_skip_and_disabled_calibration(qapp, monkeypatch):
     w.calib_check.setChecked(True)
     monkeypatch.setattr(w, "_acquire", lambda: order.append("scan"))
     monkeypatch.setattr(w, "_ask_remove_holder", lambda: "skip")
+    monkeypatch.setattr(w, "_tell_ready", lambda: None)
     w.startup_check()
     pump(qapp, lambda: w.scanner_label.text() == "avision:libusb:001:031" and not w.busy)
     w._calibrate()
@@ -180,10 +183,12 @@ def test_qt_skip_and_disabled_calibration(qapp, monkeypatch):
     w2 = MainWindow()
     monkeypatch.setattr(w2, "_acquire", lambda: order.append("scan2"))
     w2.calib_check.setChecked(False)
+    monkeypatch.setattr(g, "check_holder", lambda log, cancelled=None: True)
     w2.startup_check()
     pump(qapp, lambda: not w2.busy and w2.scanner_label.text() != "looking for the scanner …")
     w2._scan()
-    assert order == ["scan2"] and not w2.calibrated
+    pump(qapp, lambda: order == ["scan2"])
+    assert not w2.calibrated
     w.close(); w2.close()
 
 
@@ -224,15 +229,18 @@ def test_qt_keepalive_runs_after_calibration_until_the_scan(qapp, monkeypatch):
     monkeypatch.setattr(g, "run_backend_calibration", lambda log, cancelled=None: events.append("cal"))
     w = MainWindow()
     monkeypatch.setattr(w, "_ask_remove_holder", lambda: "go")
-    monkeypatch.setattr(w, "_tell_insert_holder", lambda: events.append("insert"))
+    monkeypatch.setattr(w, "_tell_ready", lambda: events.append("ready"))
     monkeypatch.setattr(w.session, "acquire", lambda *a, **k: (_ for _ in ()).throw(ValueError("stop")))
     monkeypatch.setattr(QMessageBox, "critical", lambda *a: None)
+    monkeypatch.setattr(g, "check_holder", lambda log, cancelled=None: events.append("check") or True)
+    monkeypatch.setattr(g, "SETTLE_SECONDS", 0.5)
+    monkeypatch.setattr(g._cli, "sleep_cancellable", lambda *a, **k: None)
     w._calibrate()
-    pump(qapp, lambda: not w.busy and events[:3] == ["cal", "insert", "start"])
-    assert "stop" not in events                       # idles with the keep-alive running
-    w._acquire()                                      # the scan starts: stop it first
-    assert events.index("stop") > events.index("start")
     pump(qapp, lambda: not w.busy)
+    assert events == ["cal", "ready"]                 # after the calibration nothing else happens
+    w._scan()                                         # only Scan checks the holder, waits, scans
+    pump(qapp, lambda: not w.busy and "stop" in events)
+    assert events[2:5] == ["check", "start", "stop"]
     w.close()
 
 
@@ -429,15 +437,19 @@ def test_qt_no_holder_blocks_keepalive_and_scan_until_it_is_detected(qapp, monke
     monkeypatch.setattr(g, "make_keepalive", lambda log: FakeKA())
     monkeypatch.setattr(g, "run_backend_calibration", lambda log, cancelled=None: events.append("cal"))
     monkeypatch.setattr(g, "check_holder", lambda log, cancelled=None: (events.append("check"), next(states))[1])
+    monkeypatch.setattr(g, "SETTLE_SECONDS", 60)
     w = MainWindow()
     monkeypatch.setattr(w, "_ask_remove_holder", lambda: "go")
+    monkeypatch.setattr(w, "_offer_calibration", lambda: "calibrate")
     monkeypatch.setattr(w, "_tell_insert_holder", lambda: events.append("insert"))
     monkeypatch.setattr(w, "_ask_no_holder", lambda: (events.append("no-holder"), True)[1])
+    monkeypatch.setattr(w, "_acquire", lambda: events.append("scan"))
     monkeypatch.setattr(g._cli, "sleep_cancellable", lambda *a, **k: None)
-    w._calibrate()
-    pump(qapp, lambda: not w.busy and "start" in events)
-    # the first check found no holder: asked again, no keep-alive before the holder was seen
-    assert events == ["cal", "insert", "check", "no-holder", "insert", "check", "start"]
+    w._scan()
+    pump(qapp, lambda: not w.busy and "scan" in events)
+    # the first check found no holder: warned and asked again, no keep-alive before the holder
+    # was seen; the rest of the settle time is waited with the keep-alive, then the scan
+    assert events == ["cal", "insert", "check", "no-holder", "check", "start", "scan"]
     w.close()
 
 
@@ -468,15 +480,17 @@ def test_qt_menu_calibration_says_to_press_scan_next(qapp, monkeypatch):
     monkeypatch.setattr(g, "make_keepalive", lambda log: type("K", (), {"start": lambda s: s, "stop": lambda s: None})())
     monkeypatch.setattr(g, "run_backend_calibration", lambda log, cancelled=None: None)
     monkeypatch.setattr(g, "check_holder", lambda log, cancelled=None: True)
-    monkeypatch.setattr(g, "SETTLE_SECONDS", 0)
     w = MainWindow()
     monkeypatch.setattr(w, "_ask_remove_holder", lambda: "go")
-    monkeypatch.setattr(w, "_tell_insert_holder", lambda: None)
-    started = []
+    insert, ready, started = [], [], []
+    monkeypatch.setattr(w, "_tell_insert_holder", lambda: insert.append(1))
+    monkeypatch.setattr(w, "_tell_ready", lambda: ready.append(1))
     monkeypatch.setattr(w, "_acquire", lambda: started.append(1))
     w._calibrate()
-    pump(qapp, lambda: "nothing scans by itself" in w.log.toPlainText())
-    assert not started
+    pump(qapp, lambda: ready)
+    assert "Calibrated" in w.cal_status.text()
+    assert not started and not insert and not w.busy      # no holder dialog, no check, no scan
+    assert getattr(w, "keepalive", None) is None
     w.close()
 
 
@@ -484,6 +498,8 @@ def test_qt_scan_one_frame_passes_only_that_frame(qapp, monkeypatch):
     from filmscan.gui_qt import MainWindow
     w = MainWindow()
     w.calib_check.setChecked(False)
+    import filmscan.gui_qt as g
+    monkeypatch.setattr(g, "check_holder", lambda log, cancelled=None: True)
     seen = []
     monkeypatch.setattr(w, "_acquire", lambda: (seen.append(w._extra_args()), setattr(w, "_single", None)))
     w.single_spin.setValue(3)
@@ -491,14 +507,17 @@ def test_qt_scan_one_frame_passes_only_that_frame(qapp, monkeypatch):
     w.mode_single.setChecked(True)
     assert w.btn_scan.text() == "Scan frame 3" and w.single_spin.isEnabled() and not w.frames.isEnabled()
     w._scan()
+    pump(qapp, lambda: len(seen) == 1)
     a = seen[0]
     assert a[a.index("--frames") + 1] == "3-3" and "--replace" not in a
     w.replace_check.setChecked(True)
     w._scan()
+    pump(qapp, lambda: len(seen) == 2)
     assert "--replace" in seen[1]
     w.mode_strip.setChecked(True)       # back to the whole strip
     assert w.btn_scan.text() == "Scan strip"
     w._scan()
+    pump(qapp, lambda: len(seen) == 3)
     a = seen[2]
     assert a[a.index("--frames") + 1] == "6" and "--replace" not in a
     w.close()

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import queue
 import sys
+import time
 import threading
 import tkinter as tk
 from pathlib import Path
@@ -18,7 +19,7 @@ from PIL import Image, ImageTk
 
 from . import cli as _cli
 from . import device
-from .guicommon import (ADJUST_NULLABLE, ADJUST_SPECS, CAL_INSERT_TEXT, CAL_NOHOLDER_TEXT, check_holder, CAL_REMOVE_TEXT, CAL_OFFER_TEXT, CAL_REMOVE_TITLE, FILMS,
+from .guicommon import (ADJUST_NULLABLE, ADJUST_SPECS, CAL_INSERT_TEXT, CAL_NOHOLDER_TEXT, check_holder, CAL_REMOVE_TEXT, CAL_OFFER_TEXT, CAL_READY_TEXT, CAL_REMOVE_TITLE, FILMS,
                         GUIDE, GUIDE_TITLE, SETTLE_SECONDS, find_scanner, make_keepalive, run_backend_calibration,
                         scan_args)
 from .pipeline import Adjust
@@ -90,6 +91,7 @@ class App(ttk.Frame):
         self.q: queue.Queue[Callable[[], None]] = queue.Queue()
         self.busy = False
         self.calibrated = False   # calibrated or skipped in this session
+        self._calibrated_at: float | None = None
         self.cancel = threading.Event()
         self.pnm_files: list[str] = []
         self.photos: list[ImageTk.PhotoImage] = []
@@ -122,6 +124,7 @@ class App(ttk.Frame):
         self.rotate180 = tk.BooleanVar(value=True)
         self.dust_global = tk.DoubleVar(value=0.0)
         self.scanner = tk.StringVar(value="not checked yet")
+        self.cal_status = tk.StringVar(value="")
         self.status = tk.StringVar(value="Ready.")
 
         f = ttk.LabelFrame(self, text="Settings", padding=6)
@@ -135,8 +138,11 @@ class App(ttk.Frame):
             return lf
 
         sc = box("Scanner", 0, 0, 2)
-        ttk.Label(sc, textvariable=self.scanner, wraplength=640, justify="left").pack(
-            side="left", fill="x", expand=True)
+        txt = ttk.Frame(sc)
+        txt.pack(side="left", fill="x", expand=True)
+        ttk.Label(txt, textvariable=self.scanner, wraplength=640, justify="left").pack(anchor="w")
+        ttk.Label(txt, textvariable=self.cal_status, wraplength=640, justify="left",
+                  font=("TkDefaultFont", 9, "bold")).pack(anchor="w")
         self.btn_calibrate = ttk.Button(sc, text="Calibrate scanner", command=self._calibrate)
         self.btn_calibrate.pack(side="right")
         self.btn_refresh = ttk.Button(sc, text="Refresh", command=self._refresh_device)
@@ -480,9 +486,13 @@ class App(ttk.Frame):
                 self._single = None
                 return
             if choice == "calibrate":
-                self._calibration_flow(self._acquire)
+                self._calibration_flow(self._check_and_acquire, ask_insert=True)
                 return
-        self._acquire()
+        self._check_and_acquire()
+
+    def _check_and_acquire(self) -> None:
+        """Strip/frame scans only start after the unit has seen the holder."""
+        self._verify_holder(self._acquire)
 
     def _offer_calibration(self) -> str:
         """'calibrate', 'scan' (without calibrating) or 'cancel'."""
@@ -501,6 +511,7 @@ class App(ttk.Frame):
 
     def _acquire(self) -> None:
         self._stop_keepalive()
+        self.cal_status.set("")
         extra = self._extra_args()
         self._single = None
         out = Path(self.outdir.get()).expanduser()
@@ -659,13 +670,11 @@ class App(ttk.Frame):
             if state and state[0] is False:
                 self._append("no film holder detected")
                 if self._ask_no_holder():
-                    self._tell_insert_holder()
                     self.q.put(lambda: self._verify_holder(then))
                 return
             self._append("film holder detected" if state and state[0] else
                          "holder check: unknown, continuing")
-            self._start_keepalive()
-            self.q.put(lambda: self._settle(then))
+            self.q.put(lambda: self._settle_remaining(then))
 
         self._run(work, done)
 
@@ -676,7 +685,8 @@ class App(ttk.Frame):
         """Diagnostic: the libusb helper that reads and prints the raw data."""
         self._calibration_flow(self._ready_hint, raw=True)
 
-    def _calibration_flow(self, then: Callable[[], None], raw: bool = False) -> None:
+    def _calibration_flow(self, then: Callable[[], None], raw: bool = False,
+                          ask_insert: bool = False) -> None:
         self._stop_keepalive()
         """Ask to remove the holder, read the calibration data, ask to insert
         the holder again; then call `then`."""
@@ -685,6 +695,7 @@ class App(ttk.Frame):
             return
         if ans == "skip":
             self.calibrated = True
+            self._calibrated_at = None
             self._append("calibration skipped")
             then()
             return
@@ -692,11 +703,10 @@ class App(ttk.Frame):
         def done() -> None:
             self.calibrated = True
             self._append("calibration data read.")
-            self._tell_insert_holder()
-            if raw:
-                self.q.put(lambda: self._settle(then))
-            else:
-                self.q.put(lambda: self._verify_holder(then))   # after the busy flag has been cleared
+            if ask_insert:      # started from Scan: the holder has to go in before it can scan
+                self._tell_insert_holder()
+            self._calibrated_at = time.monotonic()
+            self.q.put(then)    # after the busy flag has been cleared
 
         if raw:
             work = lambda: device.read_calibration(self._log, cancelled=self.cancel.is_set)  # noqa: E731
@@ -729,14 +739,33 @@ class App(ttk.Frame):
             self.keepalive = None
 
     def _ready_hint(self) -> None:
-        self._append("Ready. Press 'Scan strip' to start the scan (the scanner is kept awake until "
-                     "then, at most 10 minutes; nothing scans by itself).")
+        """No dialog: a status line, the window stays usable for the settings."""
+        msg = "Calibrated. Insert the holder, then press Scan."
+        self.cal_status.set(msg)
+        self._append(msg)
+        self._tell_ready()
 
-    def _settle(self, then: Callable[[], None]) -> None:
-        """Give the unit time after the holder was inserted (proven sequence)."""
+    def _tell_ready(self) -> None:
+        messagebox.showinfo(CAL_REMOVE_TITLE, CAL_READY_TEXT)
+
+    def _settle_remaining(self, then: Callable[[], None]) -> None:
+        """The unit needs SETTLE_SECONDS after the calibration (proven sequence); whatever is
+        left of it is waited here, with keep-alive pings, now that the holder is known to be in."""
+        at = self._calibrated_at
+        left = SETTLE_SECONDS - (time.monotonic() - at) if at is not None else 0
+        if left <= 0:
+            then()
+            return
+        self._start_keepalive()
+        self._settle(then, left)
+
+    def _settle(self, then: Callable[[], None], seconds: float | None = None) -> None:
+        """Give the unit time after calibration and holder (proven sequence)."""
+        secs = SETTLE_SECONDS if seconds is None else seconds
+
         def work() -> None:
-            self._log(f"waiting {SETTLE_SECONDS} s for the unit to settle")
-            _cli.sleep_cancellable(SETTLE_SECONDS, self.cancel.is_set)
+            self._log(f"waiting {secs:.0f} s for the unit to settle")
+            _cli.sleep_cancellable(secs, self.cancel.is_set)
 
         self._run(work, lambda: self.q.put(then))
 

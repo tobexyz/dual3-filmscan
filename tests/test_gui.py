@@ -73,7 +73,7 @@ def test_gui_scanner_menu(root, tmp_path, monkeypatch):
     answer[0] = True
     app._calibrate()
     _pump(app, root, lambda: not app.busy and len(calls) == 4)
-    assert calls[2:] == [("cal",), ("insert",)] and app.calibrated
+    assert calls[2:] == [("cal",), ("insert",)] and app.calibrated   # "insert" = the ready dialog
     assert not errors and calls[1] == ("fw", tmp_path)
 
 
@@ -88,6 +88,7 @@ def test_gui_calibration_before_first_scan(root, monkeypatch):
     monkeypatch.setattr(messagebox, "askyesnocancel", lambda *a, **kw: next(answers))
     app = App(root)
     app.calib.set(True)
+    monkeypatch.setattr(g, "check_holder", lambda log, cancelled=None: order.append("check") or True)
     monkeypatch.setattr(app, "_acquire", lambda: order.append("scan"))
     offers = iter(["cancel", "calibrate"])
     monkeypatch.setattr(app, "_offer_calibration", lambda: next(offers))
@@ -95,9 +96,9 @@ def test_gui_calibration_before_first_scan(root, monkeypatch):
     app._scan()
     assert order == [] and not app.calibrated
     app._scan()
-    _pump(app, root, lambda: order == ["cal", "insert", "scan"])
+    _pump(app, root, lambda: order == ["cal", "insert", "check", "scan"])
     app._scan()
-    assert order[-1] == "scan" and order.count("cal") == 1
+    _pump(app, root, lambda: order[-2:] == ["check", "scan"] and order.count("cal") == 1 and not app.busy)
 
 
 def test_gui_startup_detects_scanner_then_calibrates(root, monkeypatch):
@@ -133,12 +134,15 @@ def test_gui_keepalive_runs_after_calibration_until_the_scan(root, monkeypatch):
     monkeypatch.setattr(messagebox, "showerror", lambda *a, **kw: None)
     app = g.App(root)
     monkeypatch.setattr(app.session, "acquire", lambda *a, **k: (_ for _ in ()).throw(ValueError("x")))
+    monkeypatch.setattr(g, "check_holder", lambda log, cancelled=None: events.append("check") or True)
+    monkeypatch.setattr(g, "SETTLE_SECONDS", 0.5)
+    monkeypatch.setattr(g._cli, "sleep_cancellable", lambda *a, **k: None)
     app._calibrate()
-    _pump(app, root, lambda: not app.busy and events[:3] == ["cal", "insert", "start"])
-    assert "stop" not in events[:3]
-    app._acquire()
-    assert events.index("stop") > events.index("start")
-    _pump(app, root, lambda: not app.busy)
+    _pump(app, root, lambda: not app.busy and events == ["cal", "insert"])   # insert = ready dialog
+    app.calib.set(False)
+    app._scan()                    # only Scan checks the holder, waits (keep-alive), then scans
+    _pump(app, root, lambda: not app.busy and "stop" in events)
+    assert events[2:5] == ["check", "start", "stop"]
 
 
 def test_gui_adjust_sliders_and_crop(root, neg_frames, tmp_path, monkeypatch):
@@ -231,11 +235,30 @@ def test_gui_scan_one_frame_passes_only_that_frame(root, monkeypatch):
     app._update_mode()
     assert app.btn_scan.cget("text") == "Scan frame 4"
     app._scan()
+    _pump(app, root, lambda: len(seen) == 1)
     a = seen[0]
     assert a[a.index("--frames") + 1] == "4-4" and "--replace" in a
     app.scan_mode.set("strip")
     app._update_mode()
     assert app.btn_scan.cget("text") == "Scan strip"
     app._scan()
+    _pump(app, root, lambda: len(seen) == 2)
     a = seen[1]
     assert a[a.index("--frames") + 1] == "6" and "--replace" not in a
+
+
+def test_gui_after_calibration_nothing_happens_until_scan(root, monkeypatch):
+    import filmscan.gui_tk as g
+    events = []
+    monkeypatch.setattr(g, "make_keepalive", lambda log: events.append("ka"))
+    monkeypatch.setattr(g, "run_backend_calibration", lambda log, cancelled=None: events.append("cal"))
+    monkeypatch.setattr(g, "check_holder", lambda log, cancelled=None: events.append("check") or True)
+    app = g.App(root)
+    monkeypatch.setattr(app, "_ask_remove_holder", lambda: "go")
+    monkeypatch.setattr(app, "_tell_insert_holder", lambda: events.append("insert"))
+    monkeypatch.setattr(app, "_tell_ready", lambda: events.append("ready"))
+    app._calibrate()
+    _pump(app, root, lambda: not app.busy and "ready" in events)
+    for _ in range(5):
+        root.update()
+    assert events == ["cal", "ready"] and "Calibrated" in app.cal_status.get()
