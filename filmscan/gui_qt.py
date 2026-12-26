@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 
 from . import cli as _cli
 from . import device
-from .guicommon import (CAL_INSERT_TEXT, CAL_REMOVE_TEXT, CAL_REMOVE_TITLE, FILMS,
+from .guicommon import (CAL_INSERT_BUTTON, CAL_INSERT_TEXT, CAL_NOHOLDER_TEXT, check_holder, CAL_REMOVE_TEXT, CAL_REMOVE_TITLE, FILMS,
                         GUIDE, GUIDE_TITLE, SETTLE_SECONDS, find_scanner,
                         make_keepalive, run_backend_calibration, scan_args)
 from .pipeline import Adjust
@@ -725,7 +725,9 @@ class MainWindow(QMainWindow):
         return "go" if box.clickedButton() is go else "skip" if box.clickedButton() is skip else "cancel"
 
     def _tell_insert_holder(self) -> None:
-        QMessageBox.information(self, CAL_REMOVE_TITLE, CAL_INSERT_TEXT)
+        box = QMessageBox(QMessageBox.Information, CAL_REMOVE_TITLE, CAL_INSERT_TEXT, parent=self)
+        box.addButton(CAL_INSERT_BUTTON, QMessageBox.AcceptRole)
+        box.exec()
 
     def _calibrate(self) -> None:
         self._calibration_flow(lambda: None)
@@ -753,11 +755,10 @@ class MainWindow(QMainWindow):
             self.calibrated = True
             self._append("calibration data read.")
             self._tell_insert_holder()
-            if not raw:
-                # only now: with the holder still out every ping would run a full
-                # empty-holder calibration (10 s). Runs until the scan starts (max 10 min).
-                self._start_keepalive()
-            self._settle(then)
+            if raw:
+                self._settle(then)
+            else:
+                self._verify_holder(then)
 
         if raw:
             work = lambda: device.read_calibration(sig.emit, cancelled=self.cancel.is_set)  # noqa: E731
@@ -788,6 +789,39 @@ class MainWindow(QMainWindow):
         if ka is not None:
             ka.stop()
             self.keepalive = None
+
+    def _verify_holder(self, then: Callable[[], None]) -> None:
+        """After the user confirmed the holder: look whether the unit really sees it (a scan
+        without a holder hangs it). Only then keep-alive pings (a ping with the holder in is a
+        short open; with the holder out it would run a 10 s calibration) and the settle time."""
+        sig = self.worker.log
+        state: list = []
+
+        def work() -> None:
+            sig.emit("checking that the film holder is detected …")
+            state.append(check_holder(sig.emit, self.cancel.is_set))
+
+        def done() -> None:
+            if state and state[0] is False:
+                self._append("no film holder detected")
+                if self._ask_no_holder():
+                    self._tell_insert_holder()
+                    self._verify_holder(then)
+                return
+            self._append("film holder detected" if state and state[0] else
+                         "holder check: unknown, continuing")
+            self._start_keepalive()
+            self._settle(then)
+
+        self._run(work, done)
+
+    def _ask_no_holder(self) -> bool:
+        """True: try again; False: give up."""
+        box = QMessageBox(QMessageBox.Warning, CAL_REMOVE_TITLE, CAL_NOHOLDER_TEXT, parent=self)
+        retry = box.addButton("Check again", QMessageBox.AcceptRole)
+        box.addButton(QMessageBox.Cancel)
+        box.exec()
+        return box.clickedButton() is retry
 
     def _settle(self, then: Callable[[], None]) -> None:
         """Give the unit time after the holder was inserted (proven sequence)."""

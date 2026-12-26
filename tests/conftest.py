@@ -44,7 +44,19 @@ def no_real_sleep(monkeypatch):
     """Pauses and retry waits between frames must not slow the tests."""
     import filmscan.cli
     monkeypatch.setattr(filmscan.cli, "sleep_cancellable", lambda s, c=lambda: False: None)
-    monkeypatch.setattr(filmscan.cli, "idle_seconds", lambda: 0.0)   # no wake-up open unless a test wants it
+    # no real holder check (an extra scanimage run) unless a test wants one
+    import filmscan.scan
+    _REAL["holder_state"] = _REAL.get("holder_state") or filmscan.scan.holder_state
+    monkeypatch.setattr(filmscan.cli, "holder_state", lambda *a, **k: None)
+    monkeypatch.setattr(filmscan.scan, "holder_state", lambda *a, **k: None)
+
+
+_REAL: dict = {}
+
+
+@pytest.fixture
+def real_holder_state(no_real_sleep):
+    return _REAL["holder_state"]
 
 
 @pytest.fixture(autouse=True)

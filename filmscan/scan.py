@@ -327,23 +327,27 @@ def scan_frame(s: ScanSettings, frame: int, out: Path,
     raise ScanError(last)
 
 
-WAKE_IDLE = 30.0     # the unit falls asleep after about 40-60 s without commands
+HOLDER_IN = re.compile(r"film holder is inserted|calibration skipped", re.I)
 
 
-def wake_scanner(scanimage: str, device: str | None,
+def holder_state(scanimage: str, device: str | None,
                  log: Callable[[str], None] = lambda m: None,
-                 cancelled: Callable[[], bool] = lambda: False) -> None:
-    """Plain `scanimage --help` (an open, holder inserted: no calibration) to wake an
-    idle unit before a scan; failures are only logged, the scan decides."""
+                 cancelled: Callable[[], bool] = lambda: False) -> bool | None:
+    """Is a film holder in the unit? A plain open (`scanimage --help`, debug 5) tells:
+    with a holder the backend says "film holder is inserted ... calibration skipped",
+    without one it runs its empty-holder calibration (about 10 s, harmless). Also wakes
+    an idle unit. True / False, or None if the backend output does not tell."""
     cmd = [scanimage] + (["-d", device] if device else []) + ["--help"]
-    level = scan_debug_level()
     try:
-        res = run_streamed(cmd, None, 150, log, cancelled,
-                           {"SANE_DEBUG_AVISION": level} if level != "0" else None)
-        if res.returncode != 0:
-            log(f"wake-up open exited with code {res.returncode} (continuing)")
+        res = run_streamed(cmd, None, 150, log, cancelled, {"SANE_DEBUG_AVISION": "5"})
     except ScanError as exc:
-        log(f"wake-up open: {exc} (continuing)")
+        log(f"holder check: {exc}")
+        return None
+    if HOLDER_IN.search(res.stderr):
+        return True
+    if "early calibration" in res.stderr:
+        return False
+    return None
 
 
 def backend_calibrate(scanimage: str, device: str | None, timeout: float = 300.0,

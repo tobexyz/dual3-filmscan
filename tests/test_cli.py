@@ -1011,15 +1011,37 @@ def test_every_run_gets_its_own_log_and_old_ones_are_pruned(tmp_path, monkeypatc
     assert (tmp_path / "cache" / "filmscan" / "last-scan.log").read_text() == text
 
 
-def test_idle_scanner_is_woken_before_the_scan(tmp_path, monkeypatch):
+def test_scan_refuses_to_start_without_a_holder(tmp_path, monkeypatch, capsys):
     rec = tmp_path / "rec"
     sc = _fake(tmp_path, rec)
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    monkeypatch.setattr(cli, "idle_seconds", lambda: 120.0)
-    cli.main(["scan", str(tmp_path / "o"), "--frames", "1", "--scanimage", str(sc),
-              "--depth", "8", "--no-autofocus", "--device", "dev"])
-    lines = rec.read_text().splitlines()
-    assert lines[0].endswith("--help") and "--frame 1" in lines[1]
+    monkeypatch.setattr(cli, "holder_state", lambda *a, **k: False)
+    rc = cli.main(["scan", str(tmp_path / "o"), "--frames", "2", "--scanimage", str(sc),
+                   "--depth", "8", "--no-autofocus", "--device", "dev"])
+    assert rc == 1 and not rec.exists()                        # nothing was scanned
+    assert "No film holder detected" in capsys.readouterr().err
+    monkeypatch.setattr(cli, "holder_state", lambda *a, **k: True)   # holder in: scans
+    assert cli.main(["scan", str(tmp_path / "o"), "--frames", "1", "--scanimage", str(sc),
+                     "--depth", "8", "--no-autofocus", "--device", "dev"]) == 0
+
+
+def test_holder_state_reads_the_backend_output(tmp_path, real_holder_state):
+    for text, want in [("sane_open: film holder is inserted, calibration skipped", True),
+                       ("sane_open: early calibration for film scanner.", False),
+                       ("nothing useful", None)]:
+        sc = _script(tmp_path, "scanimage", f"""\
+            sys.stderr.write({text!r} + "\\n")
+            """)
+        assert real_holder_state(str(sc), "dev") is want
+
+
+def test_start_sequence_asks_again_while_no_holder_is_detected(tmp_path, monkeypatch):
+    answers = iter([False, False, True])
+    monkeypatch.setattr(cli, "holder_state", lambda *a, **k: next(answers))
+    monkeypatch.setattr(cli, "backend_calibrate", lambda *a, **k: None)
+    asked = []
+    args = cli.build_parser().parse_args(["scan", str(tmp_path), "--device", "dev"])
+    cli.start_sequence(args, lambda m: None, ask=asked.append)
+    assert sum("Insert the film holder" in a for a in asked) == 3       # until it is detected
 
 
 def test_fixed_focus_turns_the_autofocus_off(tmp_path):

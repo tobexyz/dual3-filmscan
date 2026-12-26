@@ -98,8 +98,20 @@ CAL_REMOVE_TITLE = "Calibration"
 CAL_REMOVE_TEXT = ("Remove the film holder from the scanner, then press "
                    "\"Calibrate\". The dark and white reference is read without film.\n\n"
                    "Nothing is stored in the scanner. You can skip this step.")
-CAL_INSERT_TEXT = ("Calibration finished. Insert the film holder with the strip now, "
-                   "then press OK. filmscan waits 20 seconds before the scan.")
+CAL_INSERT_TEXT = ("Calibration finished. Insert the film holder with the strip now and "
+                   "press the button below only when it is in. filmscan then checks that the "
+                   "holder is detected before it scans.")
+CAL_INSERT_BUTTON = "Holder inserted, continue"
+CAL_NOHOLDER_TEXT = ("No film holder was detected in the scanner. Scanning without a holder "
+                     "hangs the unit. Insert the holder, then try again.")
+
+
+def check_holder(log, cancelled=lambda: False):
+    """True / False / None (unknown): is a film holder in the scanner? (a plain open)"""
+    import os
+    from .scan import cached_device, holder_state
+    scanimage = os.environ.get("FILMSCAN_SCANIMAGE", "scanimage")
+    return holder_state(scanimage, cached_device(scanimage), log, cancelled)
 
 
 def find_scanner() -> str:

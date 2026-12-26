@@ -14,7 +14,7 @@ from pathlib import Path
 from . import __version__, device
 from .numbering import assign_numbers, park_orphan_raws
 from .pipeline import DevelopOptions, develop_strip
-from .scan import (IO_ERROR, KeepAlive, OPEN_FAILED, WAKE_IDLE, idle_seconds, wake_scanner, backend_calibrate, NOT_RESPONDING_HELP, ScanError, ScannerNotResponding,
+from .scan import (IO_ERROR, KeepAlive, OPEN_FAILED, holder_state, backend_calibrate, NOT_RESPONDING_HELP, ScanError, ScannerNotResponding,
                    ScanSettings, build_command, detect_device, scan_frame)
 
 
@@ -123,6 +123,8 @@ def build_parser() -> argparse.ArgumentParser:
                         "(open/I-O error); waits retry-wait, 2x, 4x ... (default 4)")
     g.add_argument("--retry-wait", type=float, default=5.0, metavar="S",
                    help="first wait before a retry (default 5 s)")
+    g.add_argument("--no-holder-check", action="store_true",
+                   help="do not look for the film holder (a plain open) before the first scan")
     g.add_argument("--calibrate", action="store_true",
                    help="do the proven start sequence first: asks you to take the film holder "
                         "OUT, calibrates/initialises the unit (scanimage --help), asks you to "
@@ -240,10 +242,13 @@ def run_scan(args: argparse.Namespace, rawdir: Path,
     settings = ScanSettings(device, args.resolution, args.depth,
                             autofocus, args.timeout,
                             args.scanimage, args.focus)
-    if not args.dry_run and device and idle_seconds() > WAKE_IDLE:
-        log(f"scanner idle for {idle_seconds():.0f} s (it falls asleep): waking it with a "
-            "plain open before the scan")
-        wake_scanner(args.scanimage, device, log, cancelled)
+    if not args.dry_run and device and not args.no_holder_check:
+        # a scan without a holder hangs the unit (power cycle needed): look first
+        state = holder_state(args.scanimage, device, log, cancelled)
+        if state is False:
+            raise ScanError("No film holder detected in the scanner: nothing was scanned. "
+                            "Insert the holder with the strip and start again.")
+        log("film holder detected" if state else "holder check: unknown, continuing")
     got: list[tuple[int, Path]] = []
     first = True
     for n in args.frames:
@@ -340,7 +345,17 @@ def start_sequence(args: argparse.Namespace, log, ask=None) -> None:
     log(f"scanner: {device or 'default device'}")
     backend_calibrate(args.scanimage, device, log=log)
     log("calibration: OK")
-    ask("Insert the film holder with the strip now, then press Enter ... ")
+    for attempt in range(1, 6):
+        ask("Insert the film holder with the strip now, THEN press Enter ... ")
+        if args.no_holder_check:
+            break
+        state = holder_state(args.scanimage, device, log)
+        if state is not False:
+            log("film holder detected" if state else "holder check: unknown, continuing")
+            break
+        log("No film holder detected: insert it and confirm again")
+    else:
+        raise ScanError("no film holder detected after 5 attempts")
     # From here (holder in: a ping is a short open, not a 10 s calibration) until the scan
     # starts the unit must not fall asleep.
     with KeepAlive(args.scanimage, device, log=log):

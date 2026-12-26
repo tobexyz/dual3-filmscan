@@ -392,3 +392,48 @@ def test_qt_click_on_preview_opens_full_view_and_dust_setting_is_passed(qapp, ne
     v._apply()
     v.close()
     w.close()
+
+
+def test_qt_no_holder_blocks_keepalive_and_scan_until_it_is_detected(qapp, monkeypatch):
+    import filmscan.gui_qt as g
+    from filmscan.gui_qt import MainWindow
+    events = []
+
+    class FakeKA:
+        def start(self): events.append("start"); return self
+        def stop(self): pass
+
+    states = iter([False, True])
+    monkeypatch.setattr(g, "make_keepalive", lambda log: FakeKA())
+    monkeypatch.setattr(g, "run_backend_calibration", lambda log, cancelled=None: events.append("cal"))
+    monkeypatch.setattr(g, "check_holder", lambda log, cancelled=None: (events.append("check"), next(states))[1])
+    w = MainWindow()
+    monkeypatch.setattr(w, "_ask_remove_holder", lambda: "go")
+    monkeypatch.setattr(w, "_tell_insert_holder", lambda: events.append("insert"))
+    monkeypatch.setattr(w, "_ask_no_holder", lambda: (events.append("no-holder"), True)[1])
+    monkeypatch.setattr(g._cli, "sleep_cancellable", lambda *a, **k: None)
+    w._calibrate()
+    pump(qapp, lambda: not w.busy and "start" in events)
+    # the first check found no holder: asked again, no keep-alive before the holder was seen
+    assert events == ["cal", "insert", "check", "no-holder", "insert", "check", "start"]
+    w.close()
+
+
+def test_qt_no_holder_and_cancel_never_starts_the_keepalive(qapp, monkeypatch):
+    import filmscan.gui_qt as g
+    from filmscan.gui_qt import MainWindow
+    events = []
+    monkeypatch.setattr(g, "make_keepalive", lambda log: events.append("ka"))
+    monkeypatch.setattr(g, "run_backend_calibration", lambda log, cancelled=None: None)
+    monkeypatch.setattr(g, "check_holder", lambda log, cancelled=None: False)
+    w = MainWindow()
+    monkeypatch.setattr(w, "_ask_remove_holder", lambda: "go")
+    monkeypatch.setattr(w, "_tell_insert_holder", lambda: None)
+    monkeypatch.setattr(w, "_ask_no_holder", lambda: False)
+    ran = []
+    monkeypatch.setattr(w, "_acquire", lambda: ran.append(1))
+    w.calib_check.setChecked(True)
+    w._scan()
+    pump(qapp, lambda: not w.busy)
+    assert events == [] and ran == []                  # neither pings nor a scan
+    w.close()

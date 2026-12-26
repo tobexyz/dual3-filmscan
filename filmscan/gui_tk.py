@@ -18,7 +18,7 @@ from PIL import Image, ImageTk
 
 from . import cli as _cli
 from . import device
-from .guicommon import (ADJUST_NULLABLE, ADJUST_SPECS, CAL_INSERT_TEXT, CAL_REMOVE_TEXT, CAL_REMOVE_TITLE, FILMS,
+from .guicommon import (ADJUST_NULLABLE, ADJUST_SPECS, CAL_INSERT_TEXT, CAL_NOHOLDER_TEXT, check_holder, CAL_REMOVE_TEXT, CAL_REMOVE_TITLE, FILMS,
                         GUIDE, GUIDE_TITLE, SETTLE_SECONDS, find_scanner, make_keepalive, run_backend_calibration,
                         scan_args)
 from .pipeline import Adjust
@@ -573,6 +573,32 @@ class App(ttk.Frame):
     def _tell_insert_holder(self) -> None:
         messagebox.showinfo(CAL_REMOVE_TITLE, CAL_INSERT_TEXT)
 
+    def _ask_no_holder(self) -> bool:
+        return messagebox.askretrycancel(CAL_REMOVE_TITLE, CAL_NOHOLDER_TEXT)
+
+    def _verify_holder(self, then: Callable[[], None]) -> None:
+        """Look whether the unit really sees the holder before keep-alive pings, the settle
+        time and the scan (a scan without a holder hangs the unit)."""
+        state: list = []
+
+        def work() -> None:
+            self._log("checking that the film holder is detected …")
+            state.append(check_holder(self._log, self.cancel.is_set))
+
+        def done() -> None:
+            if state and state[0] is False:
+                self._append("no film holder detected")
+                if self._ask_no_holder():
+                    self._tell_insert_holder()
+                    self.q.put(lambda: self._verify_holder(then))
+                return
+            self._append("film holder detected" if state and state[0] else
+                         "holder check: unknown, continuing")
+            self._start_keepalive()
+            self.q.put(lambda: self._settle(then))
+
+        self._run(work, done)
+
     def _calibrate(self) -> None:
         self._calibration_flow(lambda: None)
 
@@ -597,11 +623,10 @@ class App(ttk.Frame):
             self.calibrated = True
             self._append("calibration data read.")
             self._tell_insert_holder()
-            if not raw:
-                # only now: with the holder still out every ping would run a full
-                # empty-holder calibration (10 s). Runs until the scan starts (max 10 min).
-                self._start_keepalive()
-            self.q.put(lambda: self._settle(then))   # after the busy flag has been cleared
+            if raw:
+                self.q.put(lambda: self._settle(then))
+            else:
+                self.q.put(lambda: self._verify_holder(then))   # after the busy flag has been cleared
 
         if raw:
             work = lambda: device.read_calibration(self._log, cancelled=self.cancel.is_set)  # noqa: E731

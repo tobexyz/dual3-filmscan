@@ -218,3 +218,10 @@ The GUIs also have a "Dust removal" setting (applied to every frame, including t
 - Cancel and timeouts stop scanimage gently: SIGINT (20 s to cancel and send the unit home), then SIGTERM, SIGKILL only as the last resort. The log shows "cancel requested" when the Cancel button (or a timeout) was the reason.
 - "Fixed focus" (`--focus N`, GUI field) switches the autofocus off and scans every frame at that focus. Without it the autofocus runs on the first frame only (`--autofocus-each-frame`: every frame).
 - Empty or cut-off raw files of failed scans are deleted, never counted; whole raws whose pictures were deleted are renamed `..._NN.unused.pnm`.
+
+## Never scan without a holder
+
+A scan without a film holder hangs the unit (power cycle needed). So:
+- After the calibration the GUIs ask you to insert the holder and to press "Holder inserted, continue" **only when it is in**; there is no timer any more that starts the scan on its own. The CLI waits for Enter (`--calibrate`).
+- filmscan then looks whether the unit really sees the holder (a plain `scanimage --help`: with a holder the backend reports "film holder is inserted"; without one it would run its empty-holder calibration). If none is detected it asks again instead of going on. Keep-alive pings start only after that, and the 20 s settle time after it.
+- Every scan also checks the holder before the first frame and stops with a clear message if there is none (`--no-holder-check` turns that off).

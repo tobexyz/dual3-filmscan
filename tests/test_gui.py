@@ -192,3 +192,22 @@ def test_gui_viewer_and_global_dust(root, neg_frames, tmp_path, monkeypatch):
     viewers[0]._release(None)                                    # click: 100 %
     assert viewers[0].zoom100
     viewers[0].destroy()
+
+
+def test_gui_no_holder_means_no_keepalive_and_no_scan(root, monkeypatch):
+    from filmscan import gui_tk
+    from filmscan.gui_tk import App
+    events = []
+    monkeypatch.setattr(gui_tk, "make_keepalive", lambda log: events.append("ka"))
+    monkeypatch.setattr(gui_tk, "run_backend_calibration", lambda log, cancelled=None: None)
+    monkeypatch.setattr(gui_tk, "check_holder", lambda log, cancelled=None: False)
+    app = App(root)
+    monkeypatch.setattr(app, "_ask_remove_holder", lambda: "go")
+    monkeypatch.setattr(app, "_tell_insert_holder", lambda: None)
+    monkeypatch.setattr(app, "_ask_no_holder", lambda: False)
+    ran = []
+    monkeypatch.setattr(app, "_acquire", lambda: ran.append(1))
+    app._scan()
+    _pump(app, root, lambda: not app.busy and not app.q.qsize())
+    root.update()
+    assert events == [] and ran == []
