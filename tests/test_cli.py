@@ -850,3 +850,43 @@ def test_failed_strip_lists_the_frames_still_to_scan(tmp_path, capsys):
     assert s.unscanned == [3, 4, 5] and "3-5" in s.problems[0]
     assert cli.format_frames([1, 2, 3, 5, 7, 8]) == "1-3,5,7-8"
     s.close()
+
+
+def _dusty(neg_frames, tmp_path):
+    from filmscan.pnm import read_pnm, write_pnm
+    raw = read_pnm(neg_frames[0]).copy()
+    h, w = raw.shape[:2]
+    raw[h // 2:h // 2 + 14, w // 2:w // 2 + 14] = 0     # 14 px raw speck = bright dust
+    p = tmp_path / "dusty.pnm"
+    write_pnm(p, raw)
+    return p
+
+
+def test_dust_removal_reaches_saved_jpeg_and_tiff(neg_frames, tmp_path):
+    p = _dusty(neg_frames, tmp_path)
+    a, b = tmp_path / "a", tmp_path / "b"
+    cli.main(["scan", str(a), "--tiff16", "--from-pnm", str(p)])
+    cli.main(["scan", str(b), "--tiff16", "--dust", "0.7", "--from-pnm", str(p)])
+    ja, jb = _jpeg(a / "strip_01.jpg"), _jpeg(b / "strip_01.jpg")
+    assert (np.abs(ja - jb).max(axis=2) > 60).sum() >= 100          # the speck is gone
+    assert (np.abs(ja - jb).max(axis=2) > 60).sum() < 0.05 * ja.shape[0] * ja.shape[1]
+    ta, tb = _read_tiff16(a / "strip_01.tif")[1], _read_tiff16(b / "strip_01.tif")[1]
+    assert (np.abs(ta.astype(int) - tb.astype(int)).max(axis=2) > 60 * 257).sum() >= 100
+
+
+def test_session_save_applies_every_adjustment(neg_frames, tmp_path):
+    """Every slider of the GUI (Adjust) must change the saved JPEG and TIFF."""
+    from filmscan.pipeline import Adjust
+    from filmscan.session import Session
+    p = _dusty(neg_frames, tmp_path)
+    s = Session()
+    s.acquire(["--from-pnm", str(p), "--tiff16"])
+    base = s.save(tmp_path / "base", "x")[0]
+    for field, value in [("exposure", -1.0), ("brightness", 0.3), ("contrast", 0.5),
+                         ("warmth", 0.6), ("tint", 0.6), ("headroom", 0.4), ("dust", 0.7),
+                         ("crop_l", 0.2), ("crop_b", 0.2)]:
+        s.set_adjust(1, Adjust(**{field: value}))
+        out = s.save(tmp_path / field, "x")[0]
+        assert not np.array_equal(_jpeg(out), _jpeg(base)) or _jpeg(out).shape != _jpeg(base).shape, field
+        assert (tmp_path / field / "x_01.tif").exists()
+    s.close()

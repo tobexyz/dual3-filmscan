@@ -178,7 +178,7 @@ def develop_float(img: np.ndarray, p: DevelopParams) -> np.ndarray:
     return x
 
 
-def remove_dust(x: np.ndarray, strength: float, size: int = 9) -> np.ndarray:
+def remove_dust(x: np.ndarray, strength: float, size: int = 9, scale: int = 1) -> np.ndarray:
     """Replace small bright or dark specks (dust, hairs, scratches) by the local
     median. `x` is a float 0..1 image; `strength` 0..1 sets how faint a speck
     may be (0 = off, 1 = very sensitive); `size` is the median window in pixels
@@ -188,6 +188,23 @@ def remove_dust(x: np.ndarray, strength: float, size: int = 9) -> np.ndarray:
     if strength <= 0:
         return x
     from PIL import Image, ImageFilter
+    if scale > 1:
+        # real dust is tens of pixels wide at full resolution: find and repair it on a
+        # reduced copy, then paint the repaired values into the full-size picture
+        h, w = x.shape[:2]
+        small = np.stack([np.asarray(Image.fromarray(np.ascontiguousarray(x[..., c]), "F")
+                                     .reduce(scale)) for c in range(3)], axis=-1)
+        fixed = remove_dust(small, strength, size, 1)
+        changed = (fixed != small).any(axis=2)
+        if not changed.any():
+            return x
+        grow = np.asarray(Image.fromarray((changed * 255).astype(np.uint8))
+                          .filter(ImageFilter.MaxFilter(3)).resize((w, h), Image.NEAREST)) > 0
+        up = np.stack([np.asarray(Image.fromarray(np.ascontiguousarray(fixed[..., c]), "F")
+                                  .resize((w, h), Image.BICUBIC)) for c in range(3)], axis=-1)
+        out = x.copy()
+        out[grow] = up[grow]
+        return out
     u8 = to_uint8(x)
     luma8 = np.asarray(Image.fromarray(u8).convert("L"))
     thr = 60.0 - 45.0 * min(max(strength, 0.0), 1.0)          # 60 .. 15 of 255

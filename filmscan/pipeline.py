@@ -13,6 +13,7 @@ from .pnm import read_pnm
 from .tiff import write_tiff16
 
 SUBSAMPLE = 8
+DUST_SCALE = 6      # dust is found on a copy reduced by this factor (the GUI preview uses 6 too)
 
 
 @dataclass
@@ -239,7 +240,7 @@ def develop_strip(inputs: list[tuple[int, Path]], outdir: Path, prefix: str,
         num = (numbers or {}).get(n, n)
         x = imaging.develop_float(img, params)
         x = apply_adjust(x, opt.exposure, opt.frame_adjust.get(n))
-        x = imaging.remove_dust(x, _dust(opt, n))
+        x = imaging.remove_dust(x, _dust(opt, n), size=5, scale=DUST_SCALE)
         x = apply_crop(x, opt.frame_adjust.get(n))
         rgb = imaging.to_uint8(x)
         grey = opt.film == "bw-neg"
