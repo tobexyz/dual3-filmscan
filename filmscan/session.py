@@ -164,6 +164,16 @@ class Session:
             self._small[frame] = load_rotated(path)[::6, ::6].copy()
         return develop_preview(self._small[frame], frame, self._options(None, tiff16=False))
 
+    def render_full(self, frame: int) -> Path:
+        """Full-size JPEG of one frame as it would be saved now (all corrections),
+        for the full-screen viewer."""
+        path = dict(self.inputs)[frame]
+        vdir = self._tmp / "view"
+        vdir.mkdir(exist_ok=True)
+        opt = self._options(92, tiff16=False)
+        (f,) = develop_strip([(frame, path)], vdir, "view", opt, lambda m: None, {frame: frame})
+        return f
+
     def rotate(self, frame: int, degrees: int) -> None:
         if degrees % 90 or frame not in dict(self.inputs):
             raise ValueError("bad rotation or frame")

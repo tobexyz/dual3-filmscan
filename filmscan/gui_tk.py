@@ -27,6 +27,61 @@ from .session import Session
 THUMB = 240
 
 
+class ViewerWindow(tk.Toplevel):
+    """Full-screen picture: click toggles fit / 100 %, drag pans, Esc closes."""
+
+    def __init__(self, master, image: Image.Image, title: str) -> None:
+        super().__init__(master)
+        self.title(title + " (click: fit / 100 %, drag: pan, Esc: close)")
+        try:
+            self.attributes("-fullscreen", True)
+        except tk.TclError:
+            pass
+        self.image = image
+        self.zoom100 = False
+        self.canvas = tk.Canvas(self, bg="#111", highlightthickness=0)
+        self.canvas.pack(fill="both", expand=True)
+        self.photo = None
+        self.canvas.bind("<ButtonPress-1>", self._press)
+        self.canvas.bind("<B1-Motion>", self._drag)
+        self.canvas.bind("<ButtonRelease-1>", self._release)
+        self.canvas.bind("<Configure>", lambda _e: self._draw())
+        self.bind("<Escape>", lambda _e: self.destroy())
+        self.focus_set()
+        self._moved = False
+
+    def _draw(self) -> None:
+        self.canvas.delete("all")
+        im = self.image
+        if not self.zoom100:
+            w, h = max(self.canvas.winfo_width(), 2), max(self.canvas.winfo_height(), 2)
+            k = min(w / im.width, h / im.height)
+            im = im.resize((max(int(im.width * k), 1), max(int(im.height * k), 1)), Image.LANCZOS)
+            self.canvas.create_image(w // 2, h // 2, image=(self._keep(im)))
+            self.canvas.configure(scrollregion=(0, 0, w, h))
+        else:
+            self.canvas.create_image(0, 0, anchor="nw", image=self._keep(im))
+            self.canvas.configure(scrollregion=(0, 0, im.width, im.height))
+
+    def _keep(self, im: Image.Image):
+        self.photo = ImageTk.PhotoImage(im)
+        return self.photo
+
+    def _press(self, e) -> None:
+        self._moved = False
+        self.canvas.scan_mark(e.x, e.y)
+
+    def _drag(self, e) -> None:
+        self._moved = True
+        if self.zoom100:
+            self.canvas.scan_dragto(e.x, e.y, gain=1)
+
+    def _release(self, _e) -> None:
+        if not self._moved:
+            self.zoom100 = not self.zoom100
+            self._draw()
+
+
 class App(ttk.Frame):
     def __init__(self, master: tk.Tk) -> None:
         super().__init__(master, padding=8)
@@ -62,6 +117,7 @@ class App(ttk.Frame):
         self.calib = tk.BooleanVar(value=True)
         self.flip = tk.BooleanVar(value=False)
         self.rotate180 = tk.BooleanVar(value=True)
+        self.dust_global = tk.DoubleVar(value=0.0)
         self.scanner = tk.StringVar(value="not checked yet")
         self.status = tk.StringVar(value="Ready.")
 
@@ -118,6 +174,9 @@ class App(ttk.Frame):
         r += 1
         ttk.Checkbutton(f, text="Rotate all frames by 180° (the strip comes out upside down)",
                         variable=self.rotate180).grid(row=r, column=0, columnspan=4, sticky="w")
+        ttk.Label(f, text="Dust removal (0 = off)").grid(row=r, column=4, columnspan=2, sticky="e")
+        ttk.Spinbox(f, from_=0.0, to=1.0, increment=0.1, width=5, format="%.2f",
+                    textvariable=self.dust_global).grid(row=r, column=6, sticky="w")
 
         menubar = tk.Menu(self.master)
         self.scanner_menu = tk.Menu(menubar, tearoff=False)
@@ -193,14 +252,26 @@ class App(ttk.Frame):
         btns.grid(row=(len(ADJUST_SPECS) + 1) // 2, column=0, columnspan=6, sticky="w", pady=4)
         self.btn_adj_reset = ttk.Button(btns, text="Reset frame", command=self._adjust_reset)
         self.btn_adj_all = ttk.Button(btns, text="Apply to all frames", command=self._adjust_all)
+        self.btn_view = ttk.Button(btns, text="View full size", command=self._open_viewer)
         self.btn_adj_reset.pack(side="left")
         self.btn_adj_all.pack(side="left", padx=6)
+        self.btn_view.pack(side="left")
         self._adj_job = None
         self._set_adjust_enabled()
 
+    def _dust_value(self) -> float:
+        try:
+            return min(max(float(self.dust_global.get()), 0.0), 1.0)
+        except (tk.TclError, ValueError):
+            return 0.0
+
+    def _default(self, key: str) -> float:
+        lo, hi, d, sc = self.adj_spec[key]
+        return round(self._dust_value() * sc) / sc if key == "dust" else d / sc
+
     def _set_adjust_enabled(self) -> None:
         on = not self.busy and self.sel is not None
-        for w in (*self.adj_scales, self.btn_adj_reset, self.btn_adj_all):
+        for w in (*self.adj_scales, self.btn_adj_reset, self.btn_adj_all, self.btn_view):
             w.state(["!disabled"] if on else ["disabled"])
 
     def _select_frame(self, n: int) -> None:
@@ -210,7 +281,7 @@ class App(ttk.Frame):
         for key, var in self.adj_vars.items():
             lo, hi, d, sc = self.adj_spec[key]
             v = getattr(a, key)
-            var.set(d / sc if v is None else v)
+            var.set(self._default(key) if v is None else v)
             getattr(self, "_val_" + key).configure(text=f"{var.get():.2f}")
         for m, lab in self.cells.items():
             lab.configure(relief="solid" if m == n else "flat", borderwidth=2 if m == n else 0)
@@ -221,7 +292,8 @@ class App(ttk.Frame):
         for key, var in self.adj_vars.items():
             lo, hi, d, sc = self.adj_spec[key]
             val = round(var.get() * sc) / sc
-            v[key] = None if key in ADJUST_NULLABLE and round(val * sc) == d else val
+            v[key] = (None if key in ADJUST_NULLABLE
+                      and round(val * sc) == round(self._default(key) * sc) else val)
         return Adjust(**v)
 
     def _adjust_changed(self) -> None:
@@ -234,11 +306,23 @@ class App(ttk.Frame):
             self.after_cancel(self._adj_job)
         self._adj_job = self.after(120, self._adjust_live)
 
+    def _open_viewer(self) -> None:
+        """Full-screen view with all corrections: click toggles fit / 100 %, Esc closes."""
+        n = self.sel
+        if self.busy or n is None:
+            return
+        self.session.set_options(self._extra_args())
+        path = self.session.render_full(n)
+        im = Image.open(path)
+        im.load()
+        ViewerWindow(self.master, im, f"Frame {n}")
+
     def _adjust_live(self) -> None:
         self._adj_job = None
         n = self.sel
         if self.busy or n is None or n not in self.cells:
             return
+        self.session.set_options(self._extra_args())
         im = Image.fromarray(self.session.adjusted_preview(n))
         im.thumbnail((THUMB, THUMB))
         ph = ImageTk.PhotoImage(im)
@@ -246,8 +330,7 @@ class App(ttk.Frame):
         self.cells[n].configure(image=ph)
 
     def _adjust_default(self, key: str) -> None:
-        lo, hi, d, sc = self.adj_spec[key]
-        self.adj_vars[key].set(d / sc)
+        self.adj_vars[key].set(self._default(key))
         self._adjust_changed()
 
     def _adjust_reset(self) -> None:
@@ -328,7 +411,7 @@ class App(ttk.Frame):
         return scan_args(self.film.get(), self.frames.get(), self.quality.get(),
                          self.name.get(), self.start.get(), self.overwrite.get(),
                          self.keep_raw.get(), self.tiff16.get(),
-                         self.autofocus.get(), self.autofocus_each.get(), self.rotate180.get(), self.pnm_files, self.flip.get(),
+                         self.autofocus.get(), self.autofocus_each.get(), self.rotate180.get(), self._dust_value(), self.pnm_files, self.flip.get(),
                          self.sixteen.get(), self.focus.get(), self.resolution.get())
 
     # -- actions ---------------------------------------------------------
@@ -374,6 +457,7 @@ class App(ttk.Frame):
         lab = ttk.Label(cell, image=ph)
         lab.pack()
         lab.bind("<Button-1>", lambda _e, n=n: self._select_frame(n))
+        lab.bind("<Double-Button-1>", lambda _e, n=n: (self._select_frame(n), self._open_viewer()))
         self.cells[n] = lab
         ttk.Label(cell, text=f"Frame {n}").pack()
         row = ttk.Frame(cell)

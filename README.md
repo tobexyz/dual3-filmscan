@@ -208,3 +208,5 @@ Select a frame (Qt: thumbnail list; Tk: click a thumbnail) and use the sliders: 
 ## Dust and scratch removal
 
 `--dust S` (0..1, default 0 = off, try 0.5) replaces small bright or dark specks, hairs and thin scratches by the local median of the picture. Only pixels that differ strongly from their surroundings (plus a 2 px margin) are changed, but very fine picture detail such as stars or specular highlights can be affected at high values. The Qt GUI has a "Dust / scratch removal" slider per frame; its preview works on a reduced copy and is only indicative, the saved image is processed at full resolution.
+
+The GUIs also have a "Dust removal" setting (applied to every frame, including the JPEG written right after each scan; the per-frame slider overrides it) and a full-screen viewer: click the preview (Qt) or double-click a thumbnail / press "View full size" (Tk). The viewer shows the frame at full resolution with all corrections; click toggles fit / 100 %, the wheel zooms (Qt), drag pans, Esc closes.

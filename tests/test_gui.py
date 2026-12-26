@@ -166,3 +166,29 @@ def test_gui_adjust_sliders_and_crop(root, neg_frames, tmp_path, monkeypatch):
     w2 = Image.open(tmp_path / "saved" / "strip_02.jpg").size[0]
     w1 = Image.open(tmp_path / "saved" / "strip_01.jpg").size[0]
     assert w2 < w1 * 0.8     # frame 2 cropped 25 % from the left
+
+
+def test_gui_viewer_and_global_dust(root, neg_frames, tmp_path, monkeypatch):
+    from tkinter import messagebox
+    from filmscan import gui_tk
+    from filmscan.gui_tk import App
+    errors = []
+    monkeypatch.setattr(messagebox, "showerror", lambda t, m: errors.append(m))
+    app = App(root)
+    app.pnm_files = list(map(str, neg_frames))
+    app.frames.set("3")
+    app.dust_global.set(0.4)
+    assert "--dust" in app._extra_args() and "0.4" in app._extra_args()
+    app._acquire()
+    _pump(app, root, lambda: errors or (len(app.photos) == 3 and not app.busy))
+    assert not errors, errors
+    app._select_frame(1)
+    assert abs(app.adj_vars["dust"].get() - 0.4) < 1e-6        # the slider follows the setting
+    assert app.session.get_adjust(1).dust is None
+    app._open_viewer()
+    viewers = [w for w in root.winfo_children() if isinstance(w, gui_tk.ViewerWindow)]
+    assert len(viewers) == 1
+    root.update()
+    viewers[0]._release(None)                                    # click: 100 %
+    assert viewers[0].zoom100
+    viewers[0].destroy()

@@ -13,7 +13,9 @@ from .pnm import read_pnm
 from .tiff import write_tiff16
 
 SUBSAMPLE = 8
-DUST_SCALE = 6      # dust is found on a copy reduced by this factor (the GUI preview uses 6 too)
+# (reduction factor, median window): dust of ~10..40 px at full size is found on reduced copies
+DUST_PASSES = [(12, 7), (6, 5), (3, 5)]
+PREVIEW_STEP = 6    # the GUI preview works on a copy sub-sampled by this factor
 
 
 @dataclass
@@ -110,6 +112,16 @@ def apply_crop(x: np.ndarray, a: Adjust | None) -> np.ndarray:
     return np.ascontiguousarray(x[t:h - b, l:w - r])
 
 
+def dust_passes(strength: float, x: np.ndarray, step: int = 1) -> np.ndarray:
+    """Run the dust passes; `step` is the reduction of `x` against the full-size picture
+    (the preview: PREVIEW_STEP) so that both find the same specks."""
+    for scale, size in DUST_PASSES:
+        s = scale // step
+        if s >= 1:
+            x = imaging.remove_dust(x, strength, size=size, scale=s)
+    return x
+
+
 def _dust(opt: "DevelopOptions", n: int) -> float:
     a = opt.frame_adjust.get(n)
     return a.dust if a and a.dust is not None else opt.dust
@@ -125,7 +137,7 @@ def develop_preview(img: np.ndarray, n: int, opt: "DevelopOptions") -> np.ndarra
     if opt.frame_flip.get(n, opt.flip):
         img = np.ascontiguousarray(img[:, ::-1])
     x = apply_adjust(imaging.develop_float(img, params), opt.exposure, opt.frame_adjust.get(n))
-    x = imaging.remove_dust(x, _dust(opt, n), size=5)
+    x = dust_passes(_dust(opt, n), x, PREVIEW_STEP)
     return imaging.to_uint8(apply_crop(x, opt.frame_adjust.get(n)))
 
 
@@ -240,7 +252,7 @@ def develop_strip(inputs: list[tuple[int, Path]], outdir: Path, prefix: str,
         num = (numbers or {}).get(n, n)
         x = imaging.develop_float(img, params)
         x = apply_adjust(x, opt.exposure, opt.frame_adjust.get(n))
-        x = imaging.remove_dust(x, _dust(opt, n), size=5, scale=DUST_SCALE)
+        x = dust_passes(_dust(opt, n), x)
         x = apply_crop(x, opt.frame_adjust.get(n))
         rgb = imaging.to_uint8(x)
         grey = opt.film == "bw-neg"

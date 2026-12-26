@@ -361,3 +361,34 @@ def test_qt_orientation_checkboxes_really_change_the_saved_pictures(qapp, neg_fr
     assert np.abs(shots["mirror"] - shots["std"][:, ::-1]).mean() < 16
     assert not np.array_equal(shots["mirror"], shots["std"])
     w.close()
+
+
+def test_qt_click_on_preview_opens_full_view_and_dust_setting_is_passed(qapp, neg_frames, tmp_path, monkeypatch):
+    import filmscan.gui_qt as g
+    w = g.MainWindow()
+    w.dust_spin.setValue(0.4)
+    assert "--dust" in w._extra_args() and "0.4" in w._extra_args()
+    w.pnm_files = list(map(str, neg_frames))
+    w.frames.setText("3")
+    w._acquire()
+    pump(qapp, lambda: w.thumbs.count() == 3 and not w.busy)
+    shown = []
+
+    class FakeViewer:
+        def __init__(self, parent, pix, title):
+            shown.append((pix.width(), pix.height(), title))
+
+        def exec(self):
+            pass
+
+    Real = g.ImageViewer
+    monkeypatch.setattr(g, "ImageViewer", FakeViewer)
+    w.preview.clicked.emit()
+    assert shown and shown[0][:2] == (64, 96) and "Frame 1" in shown[0][2]   # render of the frame
+    assert w.adj_sliders["dust"].value() == 40 and w.session.get_adjust(1).dust is None
+    # the real viewer opens, toggles to 100 % and closes
+    v = Real(w, w.pixmaps[1], "t")
+    v._zoom = 1.0
+    v._apply()
+    v.close()
+    w.close()

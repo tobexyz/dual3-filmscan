@@ -906,3 +906,27 @@ def test_default_orientation_is_rotated_180_and_mirror_is_independent(neg_frames
     assert np.abs(out["default"] - out["rot0"][:, ::-1]).mean() > 40         # not just a mirror
     assert np.abs(out["mirror"] - out["default"][:, ::-1]).mean() < 16       # mirror: left-right only
     assert np.abs(out["rot0mirror"] - out["rot0"][:, ::-1]).mean() < 16
+
+
+def test_dust_removes_realistic_sized_specks_and_a_hair_in_a_full_frame(tmp_path):
+    from filmscan.pnm import write_pnm
+    rng = np.random.default_rng(3)
+    h, w = 1600, 1100
+    y, x = np.mgrid[0:h, 0:w]
+    raw = np.clip((0.55 + 0.25 * np.sin(x / 200.) * np.cos(y / 250.)
+                   + rng.normal(0, 0.01, (h, w)))[..., None] * np.array([1, 0.75, 0.45]), 0, 1)
+    specks = [(300, 300, 9), (900, 600, 14), (1300, 900, 20)]
+    yy, xx = np.ogrid[:h, :w]
+    for cy, cx, r in specks:
+        raw[(yy - cy) ** 2 + (xx - cx) ** 2 < r * r] = 0.02
+    raw[500:800, 700:703] = 0.03                                  # hair
+    p = tmp_path / "dusty.pnm"
+    write_pnm(p, (raw * 65535).astype(np.uint16))
+    cli.main(["scan", str(tmp_path / "a"), "--rotate", "0", "--from-pnm", str(p)])
+    cli.main(["scan", str(tmp_path / "b"), "--rotate", "0", "--dust", "0.5", "--from-pnm", str(p)])
+    a, b = _jpeg(tmp_path / "a" / "strip_01.jpg"), _jpeg(tmp_path / "b" / "strip_01.jpg")
+    for cy, cx, r in specks:                       # raw (cy, cx) -> output (cx, h-1-cy)
+        oy, ox = cx, h - 1 - cy
+        assert a[oy, ox, 0] > 240 and abs(int(b[oy, ox, 0]) - int(a[oy, ox + 3 * r, 0])) < 60, r
+    assert a[701, h - 1 - 650, 0] > 240 and b[701, h - 1 - 650, 0] < 200           # the hair
+    assert (a != b).any(axis=2).mean() < 0.06                                       # nothing else touched

@@ -11,10 +11,10 @@ import threading
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QPoint, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QDialog, QGridLayout, QSlider, QDialogButtonBox, QComboBox, QFileDialog, QFormLayout, QGroupBox,
+    QApplication, QCheckBox, QDialog, QDoubleSpinBox, QGridLayout, QScrollArea, QSlider, QDialogButtonBox, QComboBox, QFileDialog, QFormLayout, QGroupBox,
     QHBoxLayout, QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem,
     QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
     QSizePolicy, QSpinBox, QSplitter, QVBoxLayout, QWidget)
@@ -73,6 +73,85 @@ class PreviewLabel(QLabel):
         super().resizeEvent(ev)
         self._rescale()
 
+    clicked = Signal()
+
+    def mousePressEvent(self, ev) -> None:  # noqa: N802
+        if ev.button() == Qt.LeftButton and self._pix is not None and not self._pix.isNull():
+            self.clicked.emit()
+        super().mousePressEvent(ev)
+
+
+class ImageViewer(QDialog):
+    """Full-screen view of a picture: click toggles fit / 100 %, wheel zooms, drag pans,
+    Esc closes."""
+
+    def __init__(self, parent, pixmap: QPixmap, title: str) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self._pix = pixmap
+        self._zoom = 0.0            # 0 = fit to window
+        self._press: QPoint | None = None
+        self._moved = False
+        self.label = QLabel()
+        self.label.setAlignment(Qt.AlignCenter)
+        self.label.setMouseTracking(True)
+        self.scroll = QScrollArea()
+        self.scroll.setWidget(self.label)
+        self.scroll.setWidgetResizable(False)
+        self.scroll.setAlignment(Qt.AlignCenter)
+        self.scroll.setStyleSheet("background:#111;")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.scroll)
+        self.label.installEventFilter(self)
+        self.scroll.viewport().installEventFilter(self)
+        self.showMaximized()
+        QTimer.singleShot(0, self._apply)
+
+    def _fit_zoom(self) -> float:
+        vp = self.scroll.viewport().size()
+        return min(vp.width() / self._pix.width(), vp.height() / self._pix.height())
+
+    def _apply(self) -> None:
+        z = self._zoom or self._fit_zoom()
+        size = QSize(max(int(self._pix.width() * z), 1), max(int(self._pix.height() * z), 1))
+        self.label.setPixmap(self._pix.scaled(size, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        self.label.resize(max(size.width(), self.scroll.viewport().width()),
+                          max(size.height(), self.scroll.viewport().height()))
+
+    def eventFilter(self, obj, ev):  # noqa: N802
+        t = ev.type()
+        if t == ev.Type.MouseButtonPress and ev.button() == Qt.LeftButton:
+            self._press, self._moved = ev.globalPosition().toPoint(), False
+            return True
+        if t == ev.Type.MouseMove and self._press is not None:
+            d = ev.globalPosition().toPoint() - self._press
+            if d.manhattanLength() > 3:
+                self._moved = True
+                self.scroll.horizontalScrollBar().setValue(
+                    self.scroll.horizontalScrollBar().value() - d.x())
+                self.scroll.verticalScrollBar().setValue(
+                    self.scroll.verticalScrollBar().value() - d.y())
+                self._press = ev.globalPosition().toPoint()
+            return True
+        if t == ev.Type.MouseButtonRelease and self._press is not None:
+            self._press = None
+            if not self._moved:
+                self._zoom = 1.0 if not self._zoom else 0.0      # fit <-> 100 %
+                self._apply()
+            return True
+        if t == ev.Type.Wheel:
+            z = self._zoom or self._fit_zoom()
+            self._zoom = min(max(z * (1.25 if ev.angleDelta().y() > 0 else 0.8), 0.05), 4.0)
+            self._apply()
+            return True
+        return super().eventFilter(obj, ev)
+
+    def resizeEvent(self, ev) -> None:  # noqa: N802
+        super().resizeEvent(ev)
+        if not self._zoom:
+            self._apply()
+
 
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
@@ -123,6 +202,12 @@ class MainWindow(QMainWindow):
         self.overwrite = QCheckBox("Allow overwriting existing files")
         self.rotate_check = QCheckBox("Rotate all frames by 180° (the strip comes out upside down)")
         self.rotate_check.setChecked(True)
+        self.dust_spin = QDoubleSpinBox()
+        self.dust_spin.setRange(0.0, 1.0)
+        self.dust_spin.setSingleStep(0.1)
+        self.dust_spin.setDecimals(2)
+        self.dust_spin.setToolTip("Dust and scratch removal for all frames (0 = off). The slider "
+                                  "below the preview overrides it per frame.")
         self.flip_check = QCheckBox("Mirror all frames horizontally")
         self.calib_check = QCheckBox("Calibrate at start and before the first scan")
         self.calib_check.setChecked(True)
@@ -153,6 +238,7 @@ class MainWindow(QMainWindow):
         form.addRow(self.autofocus_each)
         form.addRow(self.sixteen)
         form.addRow(self.overwrite)
+        form.addRow("Dust removal (0 = off)", self.dust_spin)
         form.addRow(self.rotate_check)
         form.addRow(self.flip_check)
         form.addRow(self.calib_check)
@@ -183,6 +269,9 @@ class MainWindow(QMainWindow):
         # preview + rotate buttons + thumbnail strip
         self.preview = PreviewLabel()
         self.preview.setStyleSheet("background:#1e1e1e; color:#aaa; border-radius:6px;")
+        self.preview.setToolTip("Click: full-screen view with all corrections")
+        self.preview.setCursor(Qt.PointingHandCursor)
+        self.preview.clicked.connect(self._open_viewer)
         self.rot_btns = []
         rot = QHBoxLayout()
         for text, deg in (("⟲ 90°", 270), ("⟳ 90°", 90), ("180°", 180)):
@@ -227,6 +316,7 @@ class MainWindow(QMainWindow):
                  ("crop_b", "Crop bottom", 0, 45, 0, 100)]
         self.adj_scale = {k: sc for k, _, _, _, _, sc in specs}
         self.adj_default = {k: d for k, _, _, _, d, _ in specs}
+        self.dust_spin.valueChanged.connect(self._dust_default_changed)
         self.adj_values: dict[str, QLabel] = {}
         for row, (key, label, lo, hi, dflt, _sc) in enumerate(specs):
             sl = QSlider(Qt.Horizontal)
@@ -349,6 +439,7 @@ class MainWindow(QMainWindow):
                          self.overwrite.isChecked(), self.keep_raw.isChecked(),
                          self.tiff16.isChecked(), self.autofocus.isChecked(),
                          self.autofocus_each.isChecked(), self.rotate_check.isChecked(),
+                         self.dust_spin.value(),
                          self.pnm_files, self.flip_check.isChecked(),
                          self.sixteen.isChecked(), self.focus.text(), self.resolution.text())
 
@@ -485,7 +576,7 @@ class MainWindow(QMainWindow):
                 "warmth": a.warmth, "tint": a.tint,
                 "headroom": a.headroom if a.headroom is not None
                 else self.adj_default["headroom"] / self.adj_scale["headroom"],
-                "dust": a.dust if a.dust is not None else 0.0,
+                "dust": a.dust if a.dust is not None else self.adj_default["dust"] / 100,
                 "crop_l": a.crop_l, "crop_r": a.crop_r, "crop_t": a.crop_t, "crop_b": a.crop_b}
         for k, s in self.adj_sliders.items():
             s.blockSignals(True)
@@ -502,10 +593,38 @@ class MainWindow(QMainWindow):
         self.session.set_adjust(n, self._adjust_from_sliders())
         self._adj_timer.start()
 
+    def _dust_default_changed(self, value: float) -> None:
+        n = self._current_frame()
+        sl = self.adj_sliders["dust"]
+        follows = self.session.get_adjust(n).dust is None if n is not None else True
+        self.adj_default["dust"] = round(value * 100)
+        if follows:                      # a frame without its own value follows the setting
+            sl.blockSignals(True)
+            sl.setValue(self.adj_default["dust"])
+            sl.blockSignals(False)
+            self.adj_values["dust"].setText(f"{value:.2f}")
+            if n is not None and not self.busy:
+                self._adj_timer.start()
+
+    def _open_viewer(self) -> None:
+        n = self._current_frame()
+        if self.busy or n is None:
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            self.session.set_options(self._extra_args())
+            path = self.session.render_full(n)
+            pix = QPixmap(str(path))
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.viewer = ImageViewer(self, pix, f"Frame {n} (click: fit / 100 %, wheel: zoom, Esc: close)")
+        self.viewer.exec()
+
     def _adjust_live(self) -> None:
         n = self._current_frame()
         if self.busy or n is None:
             return
+        self.session.set_options(self._extra_args())
         arr = self.session.adjusted_preview(n)
         h, w, _ = arr.shape
         img = QImage(arr.data, w, h, 3 * w, QImage.Format_RGB888).copy()

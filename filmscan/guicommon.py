@@ -23,7 +23,7 @@ FILMS = {"Colour negative": "color-neg", "B&W negative": "bw-neg", "Slide": "sli
 def scan_args(film_label: str, frames: str, quality: int, name: str,
               start: str = "", overwrite: bool = False, keep_raw: bool = False,
               tiff16: bool = False, autofocus: bool = True,
-              autofocus_each: bool = False, rotate180: bool = True,
+              autofocus_each: bool = False, rotate180: bool = True, dust: float = 0.0,
               pnm_files: list[str] | None = None, flip: bool = False,
               sixteen_bit: bool = True, focus: str = "",
               resolution: str = "") -> list[str]:
@@ -49,6 +49,8 @@ def scan_args(film_label: str, frames: str, quality: int, name: str,
     a += ["--depth", "16" if sixteen_bit else "8"]
     a.append("--flip" if flip else "--no-flip")
     a += ["--rotate", "180" if rotate180 else "0"]
+    if dust > 0:
+        a += ["--dust", f"{dust:g}"]
     if pnm_files:
         a += ["--from-pnm", *pnm_files]
     return a
