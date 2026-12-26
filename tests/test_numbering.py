@@ -116,3 +116,10 @@ def test_empty_and_partial_raws_are_deleted_whole_ones_are_kept(tmp_path):
     moved = park_orphan_raws(tmp_path, "roll", {1: 1, 2: 2, 3: 3, 4: 4})
     assert sorted(p.name for p in raw.iterdir()) == ["roll_03.unused.pnm"]
     assert [m.name for m in moved] == ["roll_03.unused.pnm"]
+
+
+def test_replace_gives_frame_its_own_number_and_allows_clash(tmp_path):
+    (tmp_path / "roll_03.jpg").write_bytes(b"x")
+    assert assign_numbers([3], tmp_path, "roll", replace=True) == {3: 3}
+    assert assign_numbers([3], tmp_path, "roll") == {3: 4}
+    assert assign_numbers([2, 3], tmp_path, "roll", start=11, replace=True) == {2: 12, 3: 13}

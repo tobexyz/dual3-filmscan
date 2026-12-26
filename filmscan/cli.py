@@ -94,6 +94,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="number of the first frame in the file names; default: "
                         "continue after the highest existing <prefix>_<nn> in "
                         "OUTDIR (1 for an empty folder)")
+    s.add_argument("--replace", action="store_true",
+                   help="re-scan: frame N replaces picture <prefix>_<N> (e.g. --frames 3 "
+                        "--replace redoes picture 3); without it new pictures get the "
+                        "next free numbers and nothing is overwritten")
     s.add_argument("--overwrite", action="store_true",
                    help="allow replacing existing files (never silent otherwise)")
 
@@ -411,7 +415,7 @@ def main(argv: list[str] | None = None) -> int:
         planned = (list(range(1, len(args.from_pnm) + 1)) if args.from_pnm
                    else args.frames)
         numbers = assign_numbers(planned, args.outdir, args.name, args.start,
-                                 args.overwrite)
+                                 args.overwrite, args.replace)
         if not args.from_pnm and args.keep_raw:
             for f in park_orphan_raws(args.outdir, args.name, numbers):
                 log(f"note: a raw scan without pictures was in the way, renamed to {f.name}")

@@ -455,3 +455,22 @@ def test_qt_menu_calibration_says_to_press_scan_next(qapp, monkeypatch):
     pump(qapp, lambda: "nothing scans by itself" in w.log.toPlainText())
     assert not started
     w.close()
+
+
+def test_qt_scan_one_frame_passes_only_that_frame(qapp, monkeypatch):
+    from filmscan.gui_qt import MainWindow
+    w = MainWindow()
+    w.calib_check.setChecked(False)
+    seen = []
+    monkeypatch.setattr(w, "_acquire", lambda: (seen.append(w._extra_args()), setattr(w, "_single", None)))
+    w.single_spin.setValue(3)
+    w._scan_single()
+    a = seen[0]
+    assert a[a.index("--frames") + 1] == "3-3" and "--replace" not in a
+    w.replace_check.setChecked(True)
+    w._scan_single()
+    assert "--replace" in seen[1]
+    w._scan(False)                      # the Scan strip button: all frames again
+    a = seen[2]
+    assert a[a.index("--frames") + 1] == "6" and "--replace" not in a
+    w.close()

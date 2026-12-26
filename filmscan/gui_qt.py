@@ -200,6 +200,12 @@ class MainWindow(QMainWindow):
         self.focus.setPlaceholderText("fixed focus value (e.g. -25); empty = autofocus")
         self.resolution = QLineEdit("2820")
         self.overwrite = QCheckBox("Allow overwriting existing files")
+        self.single_spin = QSpinBox()
+        self.single_spin.setRange(1, 36)
+        self.single_spin.setToolTip("Frame position in the holder for 'Scan one frame'")
+        self.replace_check = QCheckBox("Replace the existing picture of that frame")
+        self.replace_check.setToolTip("Off: the new scan gets the next free number and nothing "
+                                      "is overwritten. On: it replaces <prefix>_<frame>.")
         self.rotate_check = QCheckBox("Rotate all frames by 180° (the strip comes out upside down)")
         self.rotate_check.setChecked(True)
         self.dust_spin = QDoubleSpinBox()
@@ -238,6 +244,8 @@ class MainWindow(QMainWindow):
         form.addRow(self.autofocus_each)
         form.addRow(self.sixteen)
         form.addRow(self.overwrite)
+        form.addRow("Single frame", self.single_spin)
+        form.addRow(self.replace_check)
         form.addRow("Dust removal (0 = off)", self.dust_spin)
         form.addRow(self.rotate_check)
         form.addRow(self.flip_check)
@@ -247,6 +255,9 @@ class MainWindow(QMainWindow):
 
         self.btn_scan = QPushButton("Scan strip")
         self.btn_scan.clicked.connect(self._scan)
+        self.btn_single = QPushButton("Scan one frame")
+        self.btn_single.setToolTip("Scan only the frame chosen next to 'Single frame'")
+        self.btn_single.clicked.connect(self._scan_single)
         self.btn_load = QPushButton("Open raw PNM files…")
         self.btn_load.clicked.connect(self._load)
         self.btn_cancel = QPushButton("Cancel")
@@ -259,7 +270,7 @@ class MainWindow(QMainWindow):
 
         left = QVBoxLayout()
         left.addWidget(box)
-        for b in (self.btn_scan, self.btn_load, self.btn_cancel, self.btn_save):
+        for b in (self.btn_scan, self.btn_single, self.btn_load, self.btn_cancel, self.btn_save):
             left.addWidget(b)
         left.addStretch(1)
         left_w = QWidget()
@@ -393,6 +404,7 @@ class MainWindow(QMainWindow):
         self.worker.failed.connect(self._error)
         self.worker.finished.connect(self._finish)
         self._done: Callable[[], None] = lambda: None
+        self._single: int | None = None
 
     # -- helpers ---------------------------------------------------------
     def _append(self, msg: str) -> None:
@@ -411,7 +423,7 @@ class MainWindow(QMainWindow):
 
     def _set_busy(self, busy: bool) -> None:
         self.busy = busy
-        for w in (self.btn_scan, self.btn_load):
+        for w in (self.btn_scan, self.btn_single, self.btn_load):
             w.setEnabled(not busy)
         for a in self.scanner_actions:
             a.setEnabled(not busy)
@@ -434,17 +446,24 @@ class MainWindow(QMainWindow):
         self._done()
 
     def _extra_args(self) -> list[str]:
-        return scan_args(self.film.currentText(), self.frames.text(),
+        single = self._single
+        return scan_args(self.film.currentText(),
+                         f"{single}-{single}" if single else self.frames.text(),
                          self.quality.value(), self.prefix.text(), self.start.text(),
                          self.overwrite.isChecked(), self.keep_raw.isChecked(),
                          self.tiff16.isChecked(), self.autofocus.isChecked(),
                          self.autofocus_each.isChecked(), self.rotate_check.isChecked(),
                          self.dust_spin.value(),
                          self.pnm_files, self.flip_check.isChecked(),
-                         self.sixteen.isChecked(), self.focus.text(), self.resolution.text())
+                         self.sixteen.isChecked(), self.focus.text(), self.resolution.text(),
+                         bool(single) and self.replace_check.isChecked())
 
     # -- actions ---------------------------------------------------------
-    def _scan(self) -> None:
+    def _scan_single(self) -> None:
+        self._scan(self.single_spin.value())
+
+    def _scan(self, single: int | bool | None = None) -> None:
+        self._single = single if isinstance(single, int) and not isinstance(single, bool) and single else None
         self.pnm_files = []
         if self.calib_check.isChecked() and not self.calibrated:
             self._calibration_flow(self._acquire)
@@ -452,6 +471,7 @@ class MainWindow(QMainWindow):
             self._acquire()
 
     def _load(self) -> None:
+        self._single = None
         files, _ = QFileDialog.getOpenFileNames(
             self, "Raw scanner PNM files (frame order)", "",
             "PNM (*.pnm *.ppm);;All files (*)")
@@ -462,6 +482,7 @@ class MainWindow(QMainWindow):
     def _acquire(self) -> None:
         self._stop_keepalive()
         extra = self._extra_args()
+        self._single = None
         out = Path(self.outdir.text()).expanduser()
         sig = self.worker.log
 

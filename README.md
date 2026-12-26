@@ -225,3 +225,14 @@ A scan without a film holder hangs the unit (power cycle needed). So:
 - After the calibration the GUIs ask you to insert the holder and to press "Holder inserted, continue" **only when it is in**; there is no timer any more that starts the scan on its own. The CLI waits for Enter (`--calibrate`).
 - filmscan then looks whether the unit really sees the holder (a plain `scanimage --help`: with a holder the backend reports "film holder is inserted"; without one it would run its empty-holder calibration). If none is detected it asks again instead of going on. Keep-alive pings start only after that, and the 20 s settle time after it.
 - Every scan also checks the holder before the first frame and stops with a clear message if there is none (`--no-holder-check` turns that off).
+
+## Scanning a single frame
+
+CLI: `filmscan scan OUTDIR --frames 3-3` scans only frame 3 (a bare `3` means
+frames 1..3). The holder check, calibration and autofocus work as for a strip
+(autofocus runs for that frame unless `--focus N` is given). By default the
+picture gets the next free number and nothing is overwritten; add `--replace`
+to redo a picture: frame N then replaces `<prefix>_<N>` (with `--start S`,
+frame N replaces `<prefix>_<N+S-1>`). In both GUIs: set *Single frame*, tick
+*Replace the existing picture of that frame* if wanted, and press *Scan one
+frame*. The thumbnail list then shows only the new scan.

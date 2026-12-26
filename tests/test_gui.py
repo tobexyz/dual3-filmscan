@@ -211,3 +211,19 @@ def test_gui_no_holder_means_no_keepalive_and_no_scan(root, monkeypatch):
     _pump(app, root, lambda: not app.busy and not app.q.qsize())
     root.update()
     assert events == [] and ran == []
+
+
+def test_gui_scan_one_frame_passes_only_that_frame(root, monkeypatch):
+    from filmscan.gui_tk import App
+    app = App(root)
+    app.calib.set(False)
+    seen = []
+    monkeypatch.setattr(app, "_acquire", lambda: (seen.append(app._extra_args()), setattr(app, "_single", None)))
+    app.single_frame.set("4")
+    app.replace.set(True)
+    app._scan_single()
+    a = seen[0]
+    assert a[a.index("--frames") + 1] == "4-4" and "--replace" in a
+    app._scan()
+    a = seen[1]
+    assert a[a.index("--frames") + 1] == "6" and "--replace" not in a

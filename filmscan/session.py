@@ -76,7 +76,7 @@ class Session:
         if outdir is not None:
             outdir = Path(outdir).expanduser()
             self.numbers = assign_numbers(args.frames, outdir, args.name, args.start,
-                                          args.overwrite)
+                                          args.overwrite, args.replace)
             rawdir = outdir / "raw"
             rawdir.mkdir(parents=True, exist_ok=True)
             for f in park_orphan_raws(outdir, args.name, self.numbers):
@@ -202,7 +202,8 @@ class Session:
             numbers = {n: self.numbers[n] for n, _ in self.inputs}
         else:
             numbers = assign_numbers([n for n, _ in self.inputs], outdir, prefix,
-                                     self.args.start, self.args.overwrite)
+                                     self.args.start, self.args.overwrite,
+                                     getattr(self.args, "replace", False))
         outdir.mkdir(parents=True, exist_ok=True)
         files = develop_strip(self.inputs, outdir, prefix,
                               self._options(None), log, numbers)

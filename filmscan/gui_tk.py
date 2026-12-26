@@ -106,6 +106,9 @@ class App(ttk.Frame):
         self.name = tk.StringVar(value="strip")
         self.start = tk.StringVar(value="")
         self.overwrite = tk.BooleanVar(value=False)
+        self.single_frame = tk.StringVar(value="1")
+        self.replace = tk.BooleanVar(value=False)
+        self._single: int | None = None
         self.quality = tk.IntVar(value=95)
         self.keep_raw = tk.BooleanVar(value=True)
         self.tiff16 = tk.BooleanVar(value=True)
@@ -157,6 +160,12 @@ class App(ttk.Frame):
         ttk.Checkbutton(f, text="Overwrite", variable=self.overwrite).grid(
             row=r, column=6, sticky="w")
         r += 1
+        ttk.Label(f, text="Single frame").grid(row=r, column=0, sticky="w")
+        ttk.Spinbox(f, from_=1, to=36, width=4, textvariable=self.single_frame).grid(
+            row=r, column=1, sticky="w")
+        ttk.Checkbutton(f, text="Replace the existing picture of that frame",
+                        variable=self.replace).grid(row=r, column=2, columnspan=4, sticky="w")
+        r += 1
         ttk.Checkbutton(f, text="16 bit", variable=self.sixteen,
                         command=lambda: self.tiff16.set(self.tiff16.get() or self.sixteen.get())).grid(
             row=r, column=0, sticky="w")
@@ -197,6 +206,8 @@ class App(ttk.Frame):
         b.pack(fill="x", pady=6)
         self.btn_scan = ttk.Button(b, text="Scan strip", command=self._scan)
         self.btn_scan.pack(side="left")
+        self.btn_single = ttk.Button(b, text="Scan one frame", command=self._scan_single)
+        self.btn_single.pack(side="left", padx=6)
         self.btn_load = ttk.Button(b, text="Open raw PNM files…", command=self._load)
         self.btn_load.pack(side="left", padx=6)
         self.btn_cancel = ttk.Button(b, text="Cancel", command=self.cancel.set,
@@ -375,7 +386,7 @@ class App(ttk.Frame):
 
     def _set_busy(self, busy: bool) -> None:
         self.busy = busy
-        for w in (self.btn_scan, self.btn_load):
+        for w in (self.btn_scan, self.btn_single, self.btn_load):
             w.configure(state="disabled" if busy else "normal")
         self.btn_cancel.configure(state="normal" if busy else "disabled")
         self.btn_refresh.configure(state="disabled" if busy else "normal")
@@ -408,14 +419,28 @@ class App(ttk.Frame):
         messagebox.showerror("filmscan", msg)
 
     def _extra_args(self) -> list[str]:
-        return scan_args(self.film.get(), self.frames.get(), self.quality.get(),
+        single = self._single
+        return scan_args(self.film.get(), f"{single}-{single}" if single else self.frames.get(),
+                         self.quality.get(),
                          self.name.get(), self.start.get(), self.overwrite.get(),
                          self.keep_raw.get(), self.tiff16.get(),
                          self.autofocus.get(), self.autofocus_each.get(), self.rotate180.get(), self._dust_value(), self.pnm_files, self.flip.get(),
-                         self.sixteen.get(), self.focus.get(), self.resolution.get())
+                         self.sixteen.get(), self.focus.get(), self.resolution.get(),
+                         bool(single) and self.replace.get())
 
     # -- actions ---------------------------------------------------------
-    def _scan(self) -> None:
+    def _scan_single(self) -> None:
+        try:
+            n = int(self.single_frame.get())
+            if n < 1:
+                raise ValueError
+        except ValueError:
+            self._error("Single frame must be a number from 1")
+            return
+        self._scan(n)
+
+    def _scan(self, single: int | None = None) -> None:
+        self._single = single
         self.pnm_files = []
         if self.calib.get() and not self.calibrated:
             self._calibration_flow(self._acquire)
@@ -423,6 +448,7 @@ class App(ttk.Frame):
             self._acquire()
 
     def _load(self) -> None:
+        self._single = None
         files = filedialog.askopenfilenames(
             title="Raw scanner PNM files (frame order)",
             filetypes=[("PNM", "*.pnm *.ppm"), ("All files", "*")])
@@ -433,6 +459,7 @@ class App(ttk.Frame):
     def _acquire(self) -> None:
         self._stop_keepalive()
         extra = self._extra_args()
+        self._single = None
         out = Path(self.outdir.get()).expanduser()
         for w in self.strip.winfo_children():
             w.destroy()

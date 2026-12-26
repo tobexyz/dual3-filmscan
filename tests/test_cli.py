@@ -1094,3 +1094,17 @@ def test_stubborn_scanimage_is_killed_only_at_the_end(tmp_path, monkeypatch):
         scan.run_streamed([str(sc)], None, 60, msgs.append, stop.is_set)
     assert [m for m in msgs if "SIGINT" in m or "SIGTERM" in m or "killing" in m] and \
         any("killing" in m for m in msgs)
+
+
+def test_single_frame_scan_only_scans_that_frame(fake_scanimage, tmp_path, capsys):
+    out = tmp_path / "o"
+    base = ["scan", str(out), "--name", "r", "--scanimage", str(fake_scanimage)]
+    cli.main(base + ["--frames", "1"])
+    cli.main(base + ["--frames", "3-3"])   # a single frame: next free number, nothing replaced
+    assert sorted(p.name for p in out.glob("r_*.jpg")) == ["r_01.jpg", "r_02.jpg"]
+    old = (out / "r_01.jpg").read_bytes()
+    (out / "r_01.jpg").write_bytes(b"old")
+    cli.main(base + ["--frames", "1", "--replace"])   # frame 1 replaces picture 1
+    assert sorted(p.name for p in out.glob("r_*.jpg")) == ["r_01.jpg", "r_02.jpg"]
+    assert (out / "r_01.jpg").read_bytes() == old
+    assert "frame 1 -> 01" in capsys.readouterr().err

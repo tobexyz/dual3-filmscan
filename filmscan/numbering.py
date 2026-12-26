@@ -75,13 +75,18 @@ def park_orphan_raws(outdir: Path, prefix: str, numbers: dict[int, int]) -> list
 
 def assign_numbers(frames: list[int], outdir: Path, prefix: str,
                    start: int | None = None,
-                   overwrite: bool = False) -> dict[int, int]:
+                   overwrite: bool = False,
+                   replace: bool = False) -> dict[int, int]:
     """Map each strip frame to its output number (consecutive, in order).
 
     start=None: continue after the highest existing number. An explicit start
     that would hit existing files raises FileExistsError unless `overwrite`.
     """
     check_prefix(prefix)
+    if replace:
+        # re-scan: frame k takes number k (plus start-1) and replaces that picture
+        off = (start - 1) if start is not None else 0
+        return {n: n + off for n in frames}
     have = existing_numbers(outdir, prefix)
     first = (max(have, default=0) + 1) if start is None else start
     if first < 1:
