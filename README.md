@@ -244,3 +244,14 @@ field or **Single frame** with a frame number), *Output*, *Scan quality* and
 overwriting files, and the offer to calibrate before scanning. In both GUIs: set *Single frame*, tick
 *Replace the existing picture of that frame* if wanted, and press *Scan one
 frame*. The thumbnail list then shows only the new scan.
+
+## Window, quitting and kept raw scans
+
+The window is capped to the usable screen area, centred, and remembers its size
+(never restoring more than fits). The Qt page scrolls when the window is small.
+Quit with Scanner > Quit or Ctrl+Q, or press Ctrl+C in the terminal: a running
+scanimage is stopped gently (SIGINT, then SIGTERM, SIGKILL last) before the
+program ends. With *Keep raw scans* off, Save moves the raw scans out of the
+output folder but the session keeps them (full-size view, sliders, saving
+again) until you scan again or quit. A raw scan that is really gone gives a
+message instead of an error trace.

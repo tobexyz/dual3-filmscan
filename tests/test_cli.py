@@ -1106,5 +1106,5 @@ def test_single_frame_scan_only_scans_that_frame(fake_scanimage, tmp_path, capsy
     (out / "r_01.jpg").write_bytes(b"old")
     cli.main(base + ["--frames", "1", "--replace"])   # frame 1 replaces picture 1
     assert sorted(p.name for p in out.glob("r_*.jpg")) == ["r_01.jpg", "r_02.jpg"]
-    assert (out / "r_01.jpg").read_bytes() == old
+    assert (out / "r_01.jpg").read_bytes() != b"old"   # replaced by the new scan
     assert "frame 1 -> 01" in capsys.readouterr().err

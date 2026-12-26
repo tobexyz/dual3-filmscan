@@ -164,3 +164,40 @@ def test_each_frame_is_previewed_right_after_it_is_scanned(session, tmp_path):
     assert seen[0][3] == (96, 64)     # developed (the synthetic raw is not pre-rotated)
     session.preview()                 # the strip-consistent preview replaces the quick ones
     assert sorted(session.previews) == [1, 2, 3]
+
+
+def test_viewer_sliders_and_second_save_work_after_raws_were_removed(session, tmp_path):
+    """Without 'keep raw' the raws leave the output folder at Save, but this session
+    keeps working from them: viewer, sliders, another Save."""
+    import stat, sys, test_cli
+    from filmscan.pnm import write_pnm
+    from filmscan.session import RawMissing
+    from filmscan.pipeline import Adjust
+    from conftest import make_scene, scene_to_negative
+    neg = tmp_path / "frame.pnm"
+    write_pnm(neg, (scene_to_negative(make_scene()) * 255).astype(np.uint8))
+    sc = tmp_path / "scanimage"
+    sc.write_text(f"#!{sys.executable}\n" + test_cli.FAKE_OPTIONS
+                  + f"sys.stdout.buffer.write(open({str(neg)!r}, 'rb').read())\n")
+    sc.chmod(sc.stat().st_mode | stat.S_IEXEC)
+    out = tmp_path / "out"
+    session.acquire(["--frames", "2", "--scanimage", str(sc)], outdir=out)
+    session.preview()
+    session.save(out)
+    assert not (out / "raw").exists()                       # not kept in the output folder
+    assert session.render_full(1).is_file()                 # the full-size viewer still works
+    session._small.clear()
+    assert session.adjusted_preview(2).ndim == 3            # so do the slider previews
+    session.set_adjust(2, Adjust(exposure=-1.0))
+    files = session.save(out)                               # and saving again (same pictures)
+    assert sorted(f.name for f in files) == ["strip_01.jpg", "strip_02.jpg"]
+    # a raw that really vanished gives a message, not a FileNotFoundError traceback
+    for _, p in session.inputs:
+        p.unlink()
+    session._small.clear()
+    with pytest.raises(RawMissing, match="frame 1 is no longer available"):
+        session.render_full(1)
+    with pytest.raises(RawMissing):
+        session.adjusted_preview(2)
+    with pytest.raises(RawMissing):
+        session.save(out)

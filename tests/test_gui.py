@@ -262,3 +262,45 @@ def test_gui_after_calibration_nothing_happens_until_scan(root, monkeypatch):
     for _ in range(5):
         root.update()
     assert events == ["cal", "ready"] and "Calibrated" in app.cal_status.get()
+
+
+def test_gui_window_is_capped_to_the_screen(root):
+    from filmscan.gui_tk import fit_size, fit_to_screen, MIN_WINDOW
+    assert fit_size((1100, 820), 1920, 1080) == (1100, 820)
+    assert fit_size((1100, 820), 1366, 768) == (1100, 688)
+    assert fit_size((1100, 820), 800, 600)[0] <= 720
+    w, h = fit_to_screen(root)
+    assert w <= root.winfo_screenwidth() and h <= root.winfo_screenheight()
+    assert root.minsize()[0] <= MIN_WINDOW[0] and root.minsize()[1] <= MIN_WINDOW[1]
+
+
+def test_gui_ctrl_c_and_ctrl_q_close_the_window(root):
+    import os, signal
+    import filmscan.gui_tk as g
+    app = g.App(root)
+    closed = []
+    app._close = lambda: closed.append(1)
+    old = signal.getsignal(signal.SIGINT)
+    try:
+        g.install_sigint(root, app)
+        os.kill(os.getpid(), signal.SIGINT)
+        for _ in range(40):
+            root.update()
+            import time; time.sleep(0.02)
+            if closed:
+                break
+    finally:
+        signal.signal(signal.SIGINT, old)
+    assert closed == [1]
+    assert root.bind_all("<Control-q>")
+
+
+def test_stop_worker_cancels_and_waits():
+    import threading
+    from filmscan.guicommon import stop_worker
+    cancel = threading.Event()
+    done = []
+    t = threading.Thread(target=lambda: (cancel.wait(5), done.append(1)))
+    t.start()
+    assert stop_worker(t, cancel, wait=5) and done == [1]
+    assert stop_worker(None, cancel)

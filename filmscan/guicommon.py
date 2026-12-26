@@ -97,6 +97,18 @@ something fails, the full scanner output of the last scan is in
 """
 
 CAL_REMOVE_TITLE = "Calibration"
+def stop_worker(thread, cancel, log=lambda m: None, wait: float = 40.0) -> bool:
+    """Used when the window is closed or Ctrl+C arrives while something runs: raise the cancel
+    flag (scanimage is then stopped gently: SIGINT, SIGTERM, SIGKILL last) and wait for the
+    worker thread. True when it finished in time."""
+    if thread is None or not thread.is_alive():
+        return True
+    log("closing: stopping the running scanner command gently …")
+    cancel.set()
+    thread.join(wait)
+    return not thread.is_alive()
+
+
 CAL_READY_TEXT = ("The scanner is ready. Nothing happens now: change the settings, insert the "
                   "film holder with the strip, then press Scan. The holder is checked when you do.")
 CAL_OFFER_TEXT = ("The scanner has not been calibrated since filmscan started. It must be "

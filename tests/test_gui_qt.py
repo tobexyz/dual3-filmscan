@@ -536,3 +536,79 @@ def test_qt_settings_are_grouped_and_advanced_is_folded(qapp):
     w.adv_toggle.setChecked(True)
     assert w.adv_box.isVisible() and w.focus.isVisible() and w.replace_check.isVisible()
     w.close()
+
+
+@pytest.fixture(autouse=True)
+def _private_settings(tmp_path, monkeypatch):
+    from PySide6.QtCore import QSettings
+    QSettings.setPath(QSettings.NativeFormat, QSettings.UserScope, str(tmp_path / "qs"))
+    QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, str(tmp_path / "qs"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "qs"))
+
+
+def test_qt_window_never_larger_than_the_screen(qapp):
+    from PySide6.QtCore import QSettings
+    from filmscan.gui_qt import MainWindow, fit_size, MIN_WINDOW
+    assert fit_size((1100, 760), 1920, 1080) == (1100, 760)
+    assert fit_size((5000, 5000), 1366, 768) == (1326, 728)          # capped to the screen
+    assert fit_size((100, 100), 1920, 1080) == MIN_WINDOW             # not tiny either
+    assert fit_size((1100, 760), 800, 500)[1] <= 500 - 40             # small screen wins over the minimum
+    st = QSettings("filmscan", "filmscan-gui")
+    st.setValue("width", 9000)
+    st.setValue("height", 9000)
+    w = MainWindow()
+    avail = w.screen().availableGeometry()
+    assert w.width() <= avail.width() and w.height() <= avail.height()
+    assert w.minimumWidth() <= MIN_WINDOW[0] and w.minimumHeight() <= MIN_WINDOW[1]
+    assert w.minimumSizeHint().height() <= avail.height()             # content scrolls, it does not push
+    w.resize(1000, 700)
+    w.close()
+    assert int(QSettings("filmscan", "filmscan-gui").value("width")) == 1000
+
+
+def test_qt_viewer_without_raw_shows_a_message_not_a_traceback(qapp, monkeypatch):
+    from filmscan.gui_qt import MainWindow
+    from filmscan.session import RawMissing
+    from PySide6.QtWidgets import QMessageBox
+    w = MainWindow()
+    shown = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a: shown.append(a[-1]))
+    monkeypatch.setattr(w, "_current_frame", lambda: 7)
+    monkeypatch.setattr(w.session, "render_full", lambda n: (_ for _ in ()).throw(RawMissing("raw 7 is gone")))
+    w._open_viewer()
+    assert shown == ["raw 7 is gone"] and "raw 7 is gone" in w.log.toPlainText()
+    monkeypatch.setattr(w.session, "adjusted_preview", lambda n: (_ for _ in ()).throw(RawMissing("raw 7 is gone")))
+    w._adjust_live()                    # must not raise
+    w.close()
+
+
+def test_qt_ctrl_c_closes_the_window_and_stops_the_worker(qapp):
+    import os, signal, threading
+    from filmscan.gui_qt import MainWindow, install_sigint
+    w = MainWindow()
+    w.show()
+    stopped = []
+    gate = threading.Event()
+
+    def work():                       # stands in for a running scanimage: ends on cancel
+        w.cancel.wait(10)
+        stopped.append(1)
+
+    w.worker.start(work)
+    old = signal.getsignal(signal.SIGINT)
+    tick = install_sigint(qapp)
+    try:
+        os.kill(os.getpid(), signal.SIGINT)
+        pump(qapp, lambda: not w.isVisible(), timeout=10)
+    finally:
+        tick.stop()
+        signal.signal(signal.SIGINT, old)
+    assert stopped == [1] and not w.isVisible()      # cancelled gently, not abandoned
+
+
+def test_qt_ctrl_q_is_the_quit_shortcut(qapp):
+    from PySide6.QtGui import QKeySequence
+    from filmscan.gui_qt import MainWindow
+    w = MainWindow()
+    assert w.quit_action.shortcut() == QKeySequence(QKeySequence.Quit)
+    w.close()

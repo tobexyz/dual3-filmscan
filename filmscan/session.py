@@ -24,6 +24,10 @@ def parse_scan_args(outdir: Path, extra: list[str]):
     return build_parser().parse_args(["scan", str(outdir), *extra])
 
 
+class RawMissing(ValueError):
+    """The raw scan a picture is developed from is gone (message is meant for the user)."""
+
+
 class Session:
     """Raw scans of one strip plus the per-frame rotation chosen by the user."""
 
@@ -58,6 +62,7 @@ class Session:
         the strip-consistent preview() replaces them when the run is over."""
         args = parse_scan_args(self._tmp / "unused", extra)
         self.args = args
+        shutil.rmtree(self._tmp / "kept", ignore_errors=True)
         self.raw_outdir = None
         self.problems = []
         self.unscanned = []
@@ -164,14 +169,22 @@ class Session:
         """uint8 RGB array of the frame with its current adjustments, developed
         from a cached sub-sampled copy of the raw scan (fast enough for sliders)."""
         if frame not in self._small:
-            path = dict(self.inputs)[frame]
+            path = self._raw_path(frame)
             self._small[frame] = load_rotated(path)[::6, ::6].copy()
         return develop_preview(self._small[frame], frame, self._options(None, tiff16=False))
+
+    def _raw_path(self, frame: int) -> Path:
+        """The raw scan of `frame`; RawMissing (a plain message) when it is gone."""
+        path = dict(self.inputs).get(frame)
+        if path is None or not Path(path).is_file():
+            raise RawMissing(f"The raw scan of frame {frame} is no longer available"
+                             + (f" ({path})" if path else "") + ". Scan it again or open the raw PNM file.")
+        return Path(path)
 
     def render_full(self, frame: int) -> Path:
         """Full-size JPEG of one frame as it would be saved now (all corrections),
         for the full-screen viewer."""
-        path = dict(self.inputs)[frame]
+        path = self._raw_path(frame)
         vdir = self._tmp / "view"
         vdir.mkdir(exist_ok=True)
         opt = self._options(92, tiff16=False)
@@ -204,13 +217,25 @@ class Session:
             numbers = assign_numbers([n for n, _ in self.inputs], outdir, prefix,
                                      self.args.start, self.args.overwrite,
                                      getattr(self.args, "replace", False))
+        for n, _ in self.inputs:
+            self._raw_path(n)       # a missing raw is reported before anything is written
         outdir.mkdir(parents=True, exist_ok=True)
         files = develop_strip(self.inputs, outdir, prefix,
                               self._options(None), log, numbers)
         if autosaved:
-            if not self.args.keep_raw:      # raws were only a safety copy
-                for _, p in self.inputs:
-                    p.unlink(missing_ok=True)
+            if not self.args.keep_raw:
+                # raws were only a safety copy next to the pictures: take them out of the output
+                # folder, but keep them for this session (viewer, sliders, a second Save)
+                kept = self._tmp / "kept"
+                kept.mkdir(exist_ok=True)
+                moved = []
+                for n, p in self.inputs:
+                    if p.exists():
+                        dest = kept / p.name
+                        shutil.move(str(p), dest)
+                        p = dest
+                    moved.append((n, p))
+                self.inputs = moved
                 try:
                     (outdir / "raw").rmdir()
                 except OSError:

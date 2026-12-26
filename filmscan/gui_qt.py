@@ -12,8 +12,8 @@ import threading
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QObject, QPoint, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QIcon, QImage, QPixmap
+from PySide6.QtCore import QObject, QPoint, QSettings, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QIcon, QImage, QKeySequence, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QDialog, QDoubleSpinBox, QGridLayout, QScrollArea, QSlider, QDialogButtonBox, QComboBox, QFileDialog, QFormLayout, QGroupBox,
     QHBoxLayout, QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem,
@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 
 from . import cli as _cli
 from . import device
-from .guicommon import (CAL_INSERT_BUTTON, CAL_INSERT_TEXT, CAL_NOHOLDER_TEXT, check_holder, CAL_REMOVE_TEXT, CAL_OFFER_TEXT, CAL_READY_TEXT, CAL_REMOVE_TITLE, FILMS,
+from .guicommon import (CAL_INSERT_BUTTON, CAL_INSERT_TEXT, CAL_NOHOLDER_TEXT, check_holder, CAL_REMOVE_TEXT, CAL_OFFER_TEXT, CAL_READY_TEXT, CAL_REMOVE_TITLE, stop_worker, FILMS,
                         GUIDE, GUIDE_TITLE, SETTLE_SECONDS, find_scanner,
                         make_keepalive, run_backend_calibration, scan_args)
 from .pipeline import Adjust
@@ -33,6 +33,7 @@ THUMB = 150
 
 class Worker(QObject):
     """Runs `work` in a thread; reports through signals (queued to the GUI)."""
+    thread: threading.Thread | None = None
     log = Signal(str)
     finished = Signal()
     failed = Signal(str)
@@ -46,7 +47,8 @@ class Worker(QObject):
                 self.failed.emit(str(exc))
             else:
                 self.finished.emit()
-        threading.Thread(target=target, daemon=True).start()
+        self.thread = threading.Thread(target=target, daemon=True)
+        self.thread.start()
 
 
 class PreviewLabel(QLabel):
@@ -154,7 +156,45 @@ class ImageViewer(QDialog):
             self._apply()
 
 
+MIN_WINDOW = (900, 600)
+DEFAULT_WINDOW = (1100, 760)
+SCREEN_MARGIN = 40     # keep the title bar and the window edges reachable
+
+
+def _settings() -> QSettings:
+    return QSettings("filmscan", "filmscan-gui")
+
+
+def fit_size(want: tuple[int, int], avail_w: int, avail_h: int) -> tuple[int, int]:
+    """`want`, but never larger than the usable screen area (and not below the minimum
+    unless the screen itself is smaller)."""
+    w = min(max(want[0], MIN_WINDOW[0]), avail_w - SCREEN_MARGIN)
+    h = min(max(want[1], MIN_WINDOW[1]), avail_h - SCREEN_MARGIN)
+    return max(w, 320), max(h, 240)
+
+
 class MainWindow(QMainWindow):
+    def _fit_to_screen(self) -> None:
+        """Restore the remembered size, capped to the screen, and centre the window."""
+        st = _settings()
+        try:
+            want = (int(st.value("width", DEFAULT_WINDOW[0])), int(st.value("height", DEFAULT_WINDOW[1])))
+        except (TypeError, ValueError):
+            want = DEFAULT_WINDOW
+        scr = self.screen() or QApplication.primaryScreen()
+        avail = scr.availableGeometry()
+        w, h = fit_size(want, avail.width(), avail.height())
+        self.setMinimumSize(min(MIN_WINDOW[0], w), min(MIN_WINDOW[1], h))
+        self.resize(w, h)
+        self.move(avail.x() + (avail.width() - w) // 2, avail.y() + (avail.height() - h) // 2)
+
+    def _remember_size(self) -> None:
+        if self.isMaximized() or self.isFullScreen():
+            return
+        st = _settings()
+        st.setValue("width", self.width())
+        st.setValue("height", self.height())
+
     def __init__(self) -> None:
         super().__init__()
         self.calibrated = False   # calibrated or skipped in this session
@@ -166,7 +206,8 @@ class MainWindow(QMainWindow):
         self.pnm_files: list[str] = []
         self.pixmaps: dict[int, QPixmap] = {}
         self._build()
-        self.resize(1100, 760)
+        self.setMinimumSize(*MIN_WINDOW)
+        self._fit_to_screen()
 
     # -- widgets ---------------------------------------------------------
     def _build(self) -> None:
@@ -461,7 +502,12 @@ class MainWindow(QMainWindow):
         lay.addWidget(top, 1)
         lay.addWidget(self.progress)
         lay.addWidget(self.log)
-        self.setCentralWidget(central)
+        # the whole page scrolls instead of forcing a window taller than the screen
+        page = QScrollArea()
+        page.setWidgetResizable(True)
+        page.setFrameShape(QFrame.NoFrame)
+        page.setWidget(central)
+        self.setCentralWidget(page)
         self.statusBar().showMessage("Ready.")
 
         menu = self.menuBar().addMenu("&Scanner")
@@ -470,6 +516,10 @@ class MainWindow(QMainWindow):
             menu.addAction("Upload firmware from Minolta software folder…", self._firmware_dir),
             menu.addAction("Calibrate…", self._calibrate),
             menu.addAction("Read raw calibration data (diagnostic)…", self._calibrate_raw)]
+        menu.addSeparator()
+        quit_action = menu.addAction("&Quit", self.close)
+        quit_action.setShortcut(QKeySequence.Quit)          # Ctrl+Q
+        self.quit_action = quit_action
         self.menuBar().addMenu("&Help").addAction("Quick guide", self._show_guide)
 
         self.worker = Worker()
@@ -729,6 +779,10 @@ class MainWindow(QMainWindow):
             self.session.set_options(self._extra_args())
             path = self.session.render_full(n)
             pix = QPixmap(str(path))
+        except Exception as exc:    # e.g. the raw scan is gone: a message, never a traceback
+            self._append(f"error: {exc}")
+            QMessageBox.warning(self, "filmscan", str(exc))
+            return
         finally:
             QApplication.restoreOverrideCursor()
         self.viewer = ImageViewer(self, pix, f"Frame {n} (click: fit / 100 %, wheel: zoom, Esc: close)")
@@ -739,7 +793,11 @@ class MainWindow(QMainWindow):
         if self.busy or n is None:
             return
         self.session.set_options(self._extra_args())
-        arr = self.session.adjusted_preview(n)
+        try:
+            arr = self.session.adjusted_preview(n)
+        except Exception as exc:    # raw gone: say so, do not raise inside a slider callback
+            self._append(f"error: {exc}")
+            return
         h, w, _ = arr.shape
         img = QImage(arr.data, w, h, 3 * w, QImage.Format_RGB888).copy()
         pix = QPixmap.fromImage(img)
@@ -976,9 +1034,28 @@ class MainWindow(QMainWindow):
         self._refresh_device(hint)
 
     def closeEvent(self, ev) -> None:  # noqa: N802
+        self._remember_size()
         self._stop_keepalive()
+        stop_worker(self.worker.thread, self.cancel, self._append)
         self.session.close()
         super().closeEvent(ev)
+
+
+def install_sigint(app: QApplication) -> QTimer:
+    """Ctrl+C in the terminal closes the GUI (Qt's event loop would swallow SIGINT): a handler
+    plus a timer that lets the Python interpreter run now and then. Closing stops a running
+    scanimage gently."""
+    import signal
+
+    def handler(*_a) -> None:
+        app.closeAllWindows()
+        app.quit()
+
+    signal.signal(signal.SIGINT, handler)
+    tick = QTimer(app)
+    tick.timeout.connect(lambda: None)
+    tick.start(200)
+    return tick
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -987,6 +1064,7 @@ def main(argv: list[str] | None = None) -> int:
     win = MainWindow()
     win.show()
     QTimer.singleShot(300, win.startup_check)
+    install_sigint(app)
     return app.exec()
 
 

@@ -19,7 +19,7 @@ from PIL import Image, ImageTk
 
 from . import cli as _cli
 from . import device
-from .guicommon import (ADJUST_NULLABLE, ADJUST_SPECS, CAL_INSERT_TEXT, CAL_NOHOLDER_TEXT, check_holder, CAL_REMOVE_TEXT, CAL_OFFER_TEXT, CAL_READY_TEXT, CAL_REMOVE_TITLE, FILMS,
+from .guicommon import (ADJUST_NULLABLE, ADJUST_SPECS, CAL_INSERT_TEXT, CAL_NOHOLDER_TEXT, check_holder, CAL_REMOVE_TEXT, CAL_OFFER_TEXT, CAL_READY_TEXT, CAL_REMOVE_TITLE, stop_worker, FILMS,
                         GUIDE, GUIDE_TITLE, SETTLE_SECONDS, find_scanner, make_keepalive, run_backend_calibration,
                         scan_args)
 from .pipeline import Adjust
@@ -83,6 +83,26 @@ class ViewerWindow(tk.Toplevel):
             self._draw()
 
 
+MIN_WINDOW = (900, 600)
+DEFAULT_WINDOW = (1100, 820)
+SCREEN_MARGIN = 80     # title bar, panels and window decorations stay reachable
+
+
+def fit_size(want: tuple[int, int], screen_w: int, screen_h: int) -> tuple[int, int]:
+    """`want`, but never larger than the screen (minus a margin for panels/decorations)."""
+    return (max(min(want[0], screen_w - SCREEN_MARGIN), 320),
+            max(min(want[1], screen_h - SCREEN_MARGIN), 240))
+
+
+def fit_to_screen(root: tk.Tk, want: tuple[int, int] = DEFAULT_WINDOW) -> tuple[int, int]:
+    """Small minimum size, size capped to the screen, window centred."""
+    sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+    w, h = fit_size(want, sw, sh)
+    root.minsize(min(MIN_WINDOW[0], w), min(MIN_WINDOW[1], h))
+    root.geometry(f"{w}x{h}+{max((sw - w) // 2, 0)}+{max((sh - h) // 3, 0)}")
+    return w, h
+
+
 class App(ttk.Frame):
     def __init__(self, master: tk.Tk) -> None:
         super().__init__(master, padding=8)
@@ -98,6 +118,9 @@ class App(ttk.Frame):
         self.pack(fill="both", expand=True)
         self._build()
         master.protocol("WM_DELETE_WINDOW", self._close)
+        master.bind_all("<Control-q>", lambda _e: self._close())
+        self._thread: threading.Thread | None = None
+        self._sigint = False
         self.after(100, self._poll)
 
     # -- widgets ---------------------------------------------------------
@@ -223,6 +246,8 @@ class App(ttk.Frame):
         self.scanner_menu.add_command(label="Calibrate…", command=self._calibrate)
         self.scanner_menu.add_command(label="Read raw calibration data (diagnostic)…",
                                       command=self._calibrate_raw)
+        self.scanner_menu.add_separator()
+        self.scanner_menu.add_command(label="Quit", accelerator="Ctrl+Q", command=self._close)
         menubar.add_cascade(label="Scanner", menu=self.scanner_menu)
         helpmenu = tk.Menu(menubar, tearoff=False)
         helpmenu.add_command(label="Quick guide", command=self._show_guide)
@@ -348,10 +373,15 @@ class App(ttk.Frame):
         n = self.sel
         if self.busy or n is None:
             return
-        self.session.set_options(self._extra_args())
-        path = self.session.render_full(n)
-        im = Image.open(path)
-        im.load()
+        try:
+            self.session.set_options(self._extra_args())
+            path = self.session.render_full(n)
+            im = Image.open(path)
+            im.load()
+        except Exception as exc:    # e.g. the raw scan is gone: a message, never a traceback
+            self._append(f"error: {exc}")
+            messagebox.showwarning("filmscan", str(exc))
+            return
         ViewerWindow(self.master, im, f"Frame {n}")
 
     def _adjust_live(self) -> None:
@@ -360,7 +390,11 @@ class App(ttk.Frame):
         if self.busy or n is None or n not in self.cells:
             return
         self.session.set_options(self._extra_args())
-        im = Image.fromarray(self.session.adjusted_preview(n))
+        try:
+            im = Image.fromarray(self.session.adjusted_preview(n))
+        except Exception as exc:    # raw gone: say so, do not raise inside a slider callback
+            self._append(f"error: {exc}")
+            return
         im.thumbnail((THUMB, THUMB))
         ph = ImageTk.PhotoImage(im)
         self.photos.append(ph)
@@ -438,7 +472,8 @@ class App(ttk.Frame):
             finally:
                 self.q.put(lambda: self._set_busy(False))
 
-        threading.Thread(target=target, daemon=True).start()
+        self._thread = threading.Thread(target=target, daemon=True)
+        self._thread.start()
 
     def _error(self, msg: str) -> None:
         self._append(f"error: {msg}")
@@ -780,15 +815,36 @@ class App(ttk.Frame):
 
     def _close(self) -> None:
         self._stop_keepalive()
+        stop_worker(self._thread, self.cancel, self._append)
         self.session.close()
         self.master.destroy()
+
+
+def install_sigint(root: tk.Tk, app: "App") -> None:
+    """Ctrl+C in the terminal closes the GUI: the handler only sets a flag, a timer in the Tk
+    loop (which also lets the interpreter run the handler) does the closing."""
+    import signal
+
+    def poll() -> None:
+        if app._sigint:
+            app._close()
+        else:
+            root.after(200, poll)
+
+    def handler(*_a) -> None:
+        app._sigint = True
+
+    signal.signal(signal.SIGINT, handler)
+    root.after(200, poll)
 
 
 def main(argv: list[str] | None = None) -> int:
     root = tk.Tk()
     root.title("filmscan — Minolta Dimage Scan Dual III")
     app = App(root)
+    fit_to_screen(root)
     root.after(300, app.startup_check)
+    install_sigint(root, app)
     root.mainloop()
     return 0
 
