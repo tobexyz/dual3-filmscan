@@ -110,10 +110,10 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--autofocus", action=argparse.BooleanOptionalAction, default=True,
                    help="pass --autofocus=yes to the backend (default on; "
                         "--no-autofocus for the plain scan without focusing)")
-    g.add_argument("--autofocus-each-frame", action=argparse.BooleanOptionalAction, default=True,
-                   help="run the autofocus for every frame (default); "
-                        "--no-autofocus-each-frame focuses once, on the first scanned frame, "
-                        "and reuses the value it found as --focus")
+    g.add_argument("--autofocus-each-frame", action=argparse.BooleanOptionalAction, default=False,
+                   help="run the autofocus for every frame; default: once, on the first "
+                        "scanned frame, and the value it found is reused as --focus "
+                        "for the other frames (fewer aborts, faster)")
     g.add_argument("--focus", type=int, metavar="N",
                    help="manual focus value (--focus N of the backend)")
     g.add_argument("--pause", type=float, default=10.0, metavar="S",

@@ -23,7 +23,7 @@ FILMS = {"Colour negative": "color-neg", "B&W negative": "bw-neg", "Slide": "sli
 def scan_args(film_label: str, frames: str, quality: int, name: str,
               start: str = "", overwrite: bool = False, keep_raw: bool = False,
               tiff16: bool = False, autofocus: bool = True,
-              autofocus_each: bool = True, rotate180: bool = True,
+              autofocus_each: bool = False, rotate180: bool = True,
               pnm_files: list[str] | None = None, flip: bool = False,
               sixteen_bit: bool = True, focus: str = "",
               resolution: str = "") -> list[str]:
@@ -40,8 +40,8 @@ def scan_args(film_label: str, frames: str, quality: int, name: str,
     if tiff16:
         a.append("--tiff16")
     a.append("--autofocus" if autofocus else "--no-autofocus")
-    if autofocus and not autofocus_each:
-        a.append("--no-autofocus-each-frame")
+    if autofocus and autofocus_each:
+        a.append("--autofocus-each-frame")
     if focus.strip():
         a += ["--focus", focus.strip()]
     if resolution.strip():
@@ -74,7 +74,7 @@ Quick guide — Minolta Dimage Scan Dual III
 4. When asked, insert the film holder with the strip.
 5. Choose the film type (colour negative, B&W negative, slide), the frames to
    scan (6, 1-4 or 2,5), the output folder and the file prefix.
-6. Press "Scan strip". Defaults: autofocus on every frame, 16 bit
+6. Press "Scan strip". Defaults: autofocus on frame 1 (its focus is reused for the other frames), 16 bit
    (untick them for a plain 8 bit scan, or give a manual "Focus" value). This takes one to two minutes per frame. Cancel stops after the current frame.
 7. Check the thumbnails. Turn frames that are the wrong way round with the
    rotate buttons. If text or signs in the picture are MIRRORED, the film lay

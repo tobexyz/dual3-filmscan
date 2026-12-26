@@ -129,7 +129,7 @@ def test_qt_calibration_before_first_scan(qapp, monkeypatch):
     import filmscan.gui_qt as g
     monkeypatch.setattr(g, "run_backend_calibration", lambda log, cancelled=None: order.append("cal"))
     w = MainWindow()
-    assert w.calib_check.isChecked() and w.autofocus.isChecked() and w.autofocus_each.isChecked()
+    assert w.calib_check.isChecked() and w.autofocus.isChecked() and not w.autofocus_each.isChecked()
     assert w.sixteen.isChecked() and not w.flip_check.isChecked()
     monkeypatch.setattr(w, "_acquire", lambda: order.append("scan"))
     monkeypatch.setattr(w, "_tell_insert_holder", lambda: order.append("insert"))

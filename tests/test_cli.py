@@ -354,12 +354,13 @@ def test_gui_scan_args_defaults():
     from filmscan.guicommon import scan_args
     a = scan_args("Colour negative", "6", 95, "strip")
     assert "--autofocus" in a and a[a.index("--depth") + 1] == "16" and "--flip" not in a
+    assert "--autofocus-each-frame" not in a
     a = scan_args("Colour negative", "6", 95, "strip", autofocus=False, sixteen_bit=False,
                   focus="-24", resolution="600")
     assert "--no-autofocus" in a and a[a.index("--depth") + 1] == "8"
     assert a[a.index("--focus") + 1] == "-24" and a[a.index("--resolution") + 1] == "600"
-    a = scan_args("Colour negative", "6", 95, "strip", autofocus_each=False)
-    assert "--no-autofocus-each-frame" in a
+    a = scan_args("Colour negative", "6", 95, "strip", autofocus_each=True)
+    assert "--autofocus-each-frame" in a
 
 
 def test_busy_scanner_is_retried_with_growing_waits(tmp_path, monkeypatch, capsys):
@@ -778,13 +779,13 @@ def test_autofocus_runs_once_and_its_focus_is_reused(tmp_path, monkeypatch, caps
         sys.stdout.buffer.write(b"P6\\n2 2\\n255\\n" + bytes(12))
         """)
     base = ["scan", str(tmp_path / "o"), "--frames", "3", "--scanimage", str(sc),
-            "--no-autofocus-each-frame", "--pause", "0", "--keep-raw"]
+            "--pause", "0", "--keep-raw"]
     cli.main(base)
     lines = calls.read_text().splitlines()
     assert "--autofocus=yes" in lines[0] and "--focus" not in lines[0]
     assert all("--autofocus" not in l and "--focus -24" in l for l in lines[1:])
     calls.unlink()
-    cli.main(base[:2] + ["--name", "again"] + base[2:-4] + ["--pause", "0", "--keep-raw"])
+    cli.main(base[:2] + ["--name", "again"] + base[2:] + ["--autofocus-each-frame"])
     assert all("--autofocus=yes" in l for l in calls.read_text().splitlines())
 
 

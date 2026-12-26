@@ -55,7 +55,7 @@ class App(ttk.Frame):
         self.keep_raw = tk.BooleanVar(value=True)
         self.tiff16 = tk.BooleanVar(value=True)
         self.autofocus = tk.BooleanVar(value=True)
-        self.autofocus_each = tk.BooleanVar(value=True)
+        self.autofocus_each = tk.BooleanVar(value=False)
         self.sixteen = tk.BooleanVar(value=True)
         self.focus = tk.StringVar(value="")
         self.resolution = tk.StringVar(value="2820")
