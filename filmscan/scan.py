@@ -159,6 +159,9 @@ def _report_diag(what: str, reason: str, mon: "diag.UsbMon",
     d = diag.collect(what, reason, latest_run_log(), activity_path(), mon.keep())
     if d is not None:
         log(f"Diagnostic data saved to {d} (please send this folder if the problem is new)")
+    else:
+        log(f"WARNING: could not write the diagnostic data to {diag.diag_root()} "
+            f"(check the folder permissions); the run logs are in {runs_dir()}")
 
 
 def log_path() -> Path:
@@ -389,6 +392,8 @@ def backend_calibrate(scanimage: str, device: str | None, timeout: float = 300.0
                         "calibration was skipped. Take the holder out, switch the scanner "
                         "off and on, and calibrate again.")
     if res.returncode != 0:
+        _report_diag("calibration", last_error(res.stderr) or f"exit code {res.returncode}",
+                     diag.UsbMon(None), log)
         raise ScanError(last_error(res.stderr) or f"scanimage exit code {res.returncode}")
     if level != "0" and "early calibration" not in res.stderr:
         raise ScanError("the calibration did not run (no 'early calibration' line in the "
