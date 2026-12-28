@@ -156,7 +156,8 @@ def latest_run_log() -> Path | None:
 def _report_diag(what: str, reason: str, mon: "diag.UsbMon",
                  log: Callable[[str], None]) -> None:
     """A scan failed: save the diagnostic bundle and tell where it is."""
-    d = diag.collect(what, reason, latest_run_log(), activity_path(), mon.keep())
+    d = diag.collect(what, reason, latest_run_log(), activity_path(), mon.keep(),
+                     usbmon_note=mon.note)
     if d is not None:
         log(f"Diagnostic data saved to {d} (please send this folder if the problem is new)")
     else:

@@ -25,3 +25,12 @@ def test_failed_scan_reports_bundle(tmp_path, monkeypatch):
     except scan.ScanError:
         pass
     assert any("Diagnostic data saved to" in m for m in msgs)
+
+
+def test_usbmon_note_reaches_summary(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.setenv("FILMSCAN_USBMON", "1")
+    monkeypatch.setenv("PATH", str(tmp_path))          # no dumpcap/tcpdump/tshark
+    mon = diag.UsbMon("avision:libusb:001:004").start()
+    d = diag.collect("frame1", "x", None, None, mon.keep(), usbmon_note=mon.note)
+    assert "none of dumpcap, tcpdump, tshark" in (d / "summary.txt").read_text()
