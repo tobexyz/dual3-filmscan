@@ -25,5 +25,8 @@ filmscan-gui = "filmscan.gui:main"
 [tool.setuptools]
 packages = ["filmscan"]
 
+[tool.setuptools.package-data]
+filmscan = ["helpers/*.c"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

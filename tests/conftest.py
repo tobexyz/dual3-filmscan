@@ -37,3 +37,31 @@ def neg_frames(tmp_path):
         write_pnm(p, to_raw16(scene_to_negative(sc)))
         paths.append(p)
     return paths
+
+
+@pytest.fixture(autouse=True)
+def no_real_sleep(monkeypatch):
+    """Pauses and retry waits between frames must not slow the tests."""
+    import filmscan.cli
+    monkeypatch.setattr(filmscan.cli, "sleep_cancellable", lambda s, c=lambda: False: None)
+    # no real holder check (an extra scanimage run) unless a test wants one
+    import filmscan.scan
+    _REAL["holder_state"] = _REAL.get("holder_state") or filmscan.scan.holder_state
+    monkeypatch.setattr(filmscan.cli, "holder_state", lambda *a, **k: None)
+    monkeypatch.setattr(filmscan.scan, "holder_state", lambda *a, **k: None)
+
+
+_REAL: dict = {}
+
+
+@pytest.fixture
+def real_holder_state(no_real_sleep):
+    return _REAL["holder_state"]
+
+
+@pytest.fixture(autouse=True)
+def fresh_device_cache():
+    from filmscan.scan import clear_device_cache
+    clear_device_cache()
+    yield
+    clear_device_cache()
