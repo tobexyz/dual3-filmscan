@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from . import diag
+
 
 class ScanError(RuntimeError):
     pass
@@ -142,6 +144,21 @@ def archive_run(cmd: list[str], lines: list[str], returncode: int, seconds: floa
             old.unlink(missing_ok=True)
     except OSError:
         pass
+
+
+def latest_run_log() -> Path | None:
+    try:
+        return max(runs_dir().glob("*.log"), key=lambda p: p.stat().st_mtime)
+    except (OSError, ValueError):
+        return None
+
+
+def _report_diag(what: str, reason: str, mon: "diag.UsbMon",
+                 log: Callable[[str], None]) -> None:
+    """A scan failed: save the diagnostic bundle and tell where it is."""
+    d = diag.collect(what, reason, latest_run_log(), activity_path(), mon.keep())
+    if d is not None:
+        log(f"Diagnostic data saved to {d} (please send this folder if the problem is new)")
 
 
 def log_path() -> Path:
@@ -292,15 +309,18 @@ def scan_frame(s: ScanSettings, frame: int, out: Path,
     last = ""
     for i, depth in enumerate(depths):
         cmd = build_command(s, frame, depth)
+        mon = diag.UsbMon(s.device, log).start()
         try:
             res = run_streamed(cmd, out, s.timeout, log, cancelled,
                                {"SANE_DEBUG_AVISION": scan_debug_level()}
                                if scan_debug_level() != "0" else None)
-        except ScanError:       # cancelled or timed out: no partial raw file may stay behind
+        except ScanError as exc:   # cancelled or timed out: no partial raw file may stay behind
+            _report_diag(f"frame{frame}", str(exc), mon, log)
             out.unlink(missing_ok=True)   # (it would count as an existing number)
             raise
         err = res.stderr.strip()
         if res.returncode == 0 and out.exists() and out.stat().st_size > 0:
+            mon.discard()
             if info is not None and s.autofocus:
                 info["focus"] = autofocus_result(res.stderr)
             return depth
@@ -320,6 +340,7 @@ def scan_frame(s: ScanSettings, frame: int, out: Path,
             last += f" (full output: {lp})"
         except OSError:
             pass
+        _report_diag(f"frame{frame}", last, mon, log)
         out.unlink(missing_ok=True)
         # only fall back to 8 bit when the mode itself looks refused
         if not (i + 1 < len(depths) and re.search(r"mode|color", last, re.I)):

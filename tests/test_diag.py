@@ -1,0 +1,27 @@
+from filmscan import diag, scan
+
+
+def test_collect_writes_bundle(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    log = tmp_path / "run.log"
+    log.write_text("backend debug\n")
+    d = diag.collect("frame3", "Error during device I/O", log, None)
+    assert d is not None and d.parent == tmp_path / "filmscan" / "diag"
+    assert (d / "scan.log").read_text() == "backend debug\n"
+    for n in ("dmesg.txt", "lsusb-t.txt", "usb-power.txt", "summary.txt"):
+        assert (d / n).exists()
+    assert "Error during device I/O" in (d / "summary.txt").read_text()
+
+
+def test_failed_scan_reports_bundle(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    fake = tmp_path / "scanimage"
+    fake.write_text("#!/bin/sh\necho 'scanimage: sane_read: Error during device I/O' >&2\nexit 1\n")
+    fake.chmod(0o755)
+    msgs = []
+    try:
+        scan.scan_frame(scan.ScanSettings(scanimage=str(fake)), 3, tmp_path / "o.pnm", msgs.append)
+    except scan.ScanError:
+        pass
+    assert any("Diagnostic data saved to" in m for m in msgs)
