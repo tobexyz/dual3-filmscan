@@ -71,8 +71,12 @@ def save_jpeg(rgb: np.ndarray, path: Path, quality: int, dpi: int,
 
 def develop_strip(inputs: list[tuple[int, Path]], outdir: Path, prefix: str,
                   opt: DevelopOptions,
-                  log: Callable[[str], None] = lambda m: None) -> list[Path]:
+                  log: Callable[[str], None] = lambda m: None,
+                  numbers: dict[int, int] | None = None) -> list[Path]:
     """Develop raw scans [(frame number, pnm path)] into JPEGs in `outdir`.
+
+    `numbers` maps a strip frame to the number used in the file name (default:
+    the frame number itself); rotation is still chosen by strip frame.
 
     The film base and (by default) the levels come from the whole strip so
     that colours stay consistent from frame to frame.
@@ -115,13 +119,14 @@ def develop_strip(inputs: list[tuple[int, Path]], outdir: Path, prefix: str,
         turns = frame_turns(n, opt)
         if turns:
             img = imaging.rotate(img, turns)
+        num = (numbers or {}).get(n, n)
         x = imaging.develop_float(img, params)
         rgb = imaging.to_uint8(x)
         grey = opt.film == "bw-neg"
         if opt.tiff16:
-            write_tiff16(outdir / f"{prefix}_{n:02d}.tif", imaging.to_uint16(x),
+            write_tiff16(outdir / f"{prefix}_{num:02d}.tif", imaging.to_uint16(x),
                          opt.dpi, grey, _srgb_icc())
-        out = outdir / f"{prefix}_{n:02d}.jpg"
+        out = outdir / f"{prefix}_{num:02d}.jpg"
         save_jpeg(rgb, out, opt.quality, opt.dpi, grey=grey)
         log(f"frame {n}: {out}")
         written.append(out)

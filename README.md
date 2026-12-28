@@ -53,6 +53,16 @@ scanimage --format=pnm --mode Color --depth 16 --resolution 2820 --frame 3 > t0.
 filmscan scan out/ --from-pnm t0.pnm
 ```
 
+Numbering: `--name PREFIX` (alias `--prefix`) sets the file name prefix. By
+default the numbers continue after the highest existing `<prefix>_<nn>` (JPEG,
+TIFF or raw PNM, also in `out/raw/`), so the next strip does not overwrite the
+last one. `--start N` sets the first number explicitly; frames are numbered
+consecutively from there. Existing files are never replaced silently: a clash
+is an error unless `--overwrite` is given. (`--rotate-frame` still refers to
+the position in the strip, 1..N.) In the GUI: *Prefix*, *First number* (empty
+= continue) and *Overwrite*; each Save is numbered anew, so saving the same
+strip twice produces a second set of files.
+
 Output: `out/<name>_<nn>.jpg` (default JPEG quality 95, set with
 `--quality 1-100`; 4:4:4, sRGB profile, B&W as single channel). Add `--tiff16`
 for an additional uncompressed 16 bit TIFF per frame (`<name>_<nn>.tif`, RGB,
@@ -67,9 +77,27 @@ needs; add `--rotate 180` for all frames or `--rotate-frame 3:90` for one.
 A frame that fails to scan is reported and skipped; the others continue.
 `filmscan scan --help` lists all options.
 
+## GUI
+
+```sh
+sudo apt install python3-tk      # Tk is not part of every Python install
+filmscan-gui                     # or: python -m filmscan.gui
+```
+
+Pick film type, frames, output folder, quality and the optional raw/TIFF
+output, then **Scan strip** (needs the scanner) or **Open raw PNM files…**
+(no scanner needed). The frames are developed and shown as thumbnails; turn a
+frame with the rotate buttons (the preview is re-developed), then **Save
+JPEGs**. The GUI calls the same code as the command line (`filmscan/session.py`
+on top of `cli.run_scan` and `pipeline.develop_strip`), so results are
+identical to `filmscan scan` with the same options. Cancel stops after the
+current frame. Changing film type or quality after scanning re-develops the
+raw scans on the next rotate/save, without scanning again.
+
 ## What is untested
 
-Everything that needs the scanner:
+Everything that needs the scanner (the GUI's *Scan strip* button included; the
+GUI was only exercised with raw PNM files, under a virtual X server):
 
 * `scanimage` option names and values (`--frame` is assumed to count from 1,
   `--autofocus=yes`, `--depth 16`), whether the backend accepts 16 bit at
@@ -83,12 +111,13 @@ Everything that needs the scanner:
   only tested with synthetic images.
 
 Not implemented yet: dust and scratch removal (`--dust` accepts only `off`),
-sharpening, automatic orientation, GUI. See `docs/pipeline.md`.
+sharpening, automatic orientation. See `docs/pipeline.md`.
 
 ## Tests
 
 ```sh
-python -m pytest
+python -m pytest              # the GUI test is skipped without tkinter/display
+xvfb-run -a python -m pytest  # runs it headless
 ```
 
 ## Legal
