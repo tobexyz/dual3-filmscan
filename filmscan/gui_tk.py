@@ -236,6 +236,9 @@ class App(ttk.Frame):
                         variable=self.overwrite).grid(row=2, column=0, columnspan=3, sticky="w")
         ttk.Checkbutton(self.adv_frame, text="Offer to calibrate before scanning",
                         variable=self.calib).grid(row=3, column=0, columnspan=3, sticky="w")
+        self.soft_init = tk.BooleanVar(value=False)
+        ttk.Checkbutton(self.adv_frame, text="Experiment: soft init before every frame",
+                        variable=self.soft_init).grid(row=4, column=0, columnspan=3, sticky="w")
 
         menubar = tk.Menu(self.master)
         self.scanner_menu = tk.Menu(menubar, tearoff=False)
@@ -487,7 +490,7 @@ class App(ttk.Frame):
                          self.keep_raw.get(), self.tiff16.get(),
                          self.autofocus.get(), self.autofocus_each.get(), self.rotate180.get(), self._dust_value(), self.pnm_files, self.flip.get(),
                          self.sixteen.get(), self.focus.get(), self.resolution.get(),
-                         bool(single) and self.replace.get())
+                         bool(single) and self.replace.get(), self.soft_init.get())
 
     # -- actions ---------------------------------------------------------
     def _update_mode(self) -> None:

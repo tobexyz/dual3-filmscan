@@ -340,6 +340,11 @@ class MainWindow(QMainWindow):
         adv.addRow(self.replace_check)
         adv.addRow(self.overwrite)
         adv.addRow(self.calib_check)
+        self.soft_init = QCheckBox("Experiment: soft init before every frame")
+        self.soft_init.setToolTip("Backend sends SEND 0x92 before each frame (may avoid the random "
+                                  "hangs; may cost the calibration). Logged per frame in "
+                                  "~/.cache/filmscan/activity.log")
+        adv.addRow(self.soft_init)
         self.adv_box.setVisible(False)
 
         def toggle_adv(on: bool) -> None:
@@ -580,7 +585,8 @@ class MainWindow(QMainWindow):
                          self.dust_spin.value(),
                          self.pnm_files, self.flip_check.isChecked(),
                          self.sixteen.isChecked(), self.focus.text(), self.resolution.text(),
-                         bool(single) and self.replace_check.isChecked())
+                         bool(single) and self.replace_check.isChecked(),
+                         self.soft_init.isChecked())
 
     # -- actions ---------------------------------------------------------
     def _scan(self) -> None:

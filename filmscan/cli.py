@@ -120,6 +120,9 @@ def build_parser() -> argparse.ArgumentParser:
                         "for the other frames (fewer aborts, faster)")
     g.add_argument("--focus", type=int, metavar="N",
                    help="fixed focus value (--focus N of the backend); turns the autofocus off")
+    g.add_argument("--soft-init", action="store_true",
+                   help="EXPERIMENT: SANE_AVISION_DUAL3_SOFT_INIT=1, the backend sends SEND 0x92 "
+                        "(init) before every frame; each frame's log line says it was on")
     g.add_argument("--pause", type=float, default=10.0, metavar="S",
                    help="seconds to wait between frames (default 10)")
     g.add_argument("--retries", type=int, default=4, metavar="N",
@@ -245,7 +248,7 @@ def run_scan(args: argparse.Namespace, rawdir: Path,
         log(f"fixed focus {args.focus}: autofocus is off")
     settings = ScanSettings(device, args.resolution, args.depth,
                             autofocus, args.timeout,
-                            args.scanimage, args.focus)
+                            args.scanimage, args.focus, args.soft_init)
     if (not args.dry_run and device and not args.no_holder_check
             and not os.environ.get("FILMSCAN_NO_HOLDER_CHECK")):
         # a scan without a holder hangs the unit (power cycle needed): look first

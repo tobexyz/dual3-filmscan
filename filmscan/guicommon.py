@@ -26,7 +26,8 @@ def scan_args(film_label: str, frames: str, quality: int, name: str,
               autofocus_each: bool = False, rotate180: bool = True, dust: float = 0.0,
               pnm_files: list[str] | None = None, flip: bool = False,
               sixteen_bit: bool = True, focus: str = "",
-              resolution: str = "", replace: bool = False) -> list[str]:
+              resolution: str = "", replace: bool = False,
+              soft_init: bool = False) -> list[str]:
     """GUI choices as `filmscan scan` options, so the CLI parser is the one
     place that knows defaults and validation."""
     a = ["--film", FILMS[film_label], "--frames", frames,
@@ -53,6 +54,8 @@ def scan_args(film_label: str, frames: str, quality: int, name: str,
     a += ["--rotate", "180" if rotate180 else "0"]
     if dust > 0:
         a += ["--dust", f"{dust:g}"]
+    if soft_init:
+        a.append("--soft-init")
     if pnm_files:
         a += ["--from-pnm", *pnm_files]
     return a

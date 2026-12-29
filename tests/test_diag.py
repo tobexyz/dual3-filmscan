@@ -34,3 +34,17 @@ def test_usbmon_note_reaches_summary(tmp_path, monkeypatch):
     mon = diag.UsbMon("avision:libusb:001:004").start()
     d = diag.collect("frame1", "x", None, None, mon.keep(), usbmon_note=mon.note)
     assert "none of dumpcap, tcpdump, tshark" in (d / "summary.txt").read_text()
+
+
+def test_soft_init_reaches_scanimage_and_activity_log(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "d"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "c"))
+    fake = tmp_path / "scanimage"
+    fake.write_text("#!/bin/sh\necho \"env=$SANE_AVISION_DUAL3_SOFT_INIT\" >&2\nprintf 'P5\\n1 1\\n255\\n\\001'\n")
+    fake.chmod(0o755)
+    msgs = []
+    scan.scan_frame(scan.ScanSettings(scanimage=str(fake), soft_init=True), 1,
+                    tmp_path / "o.pnm", msgs.append)
+    assert any("experiments active: SANE_AVISION_DUAL3_SOFT_INIT" in m for m in msgs)
+    assert "env=1" in scan.latest_run_log().read_text()
+    assert "frame 1: OK" in scan.activity_path().read_text()

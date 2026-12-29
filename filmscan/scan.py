@@ -45,6 +45,11 @@ class ScanSettings:
     timeout: float = 900.0   # seconds per frame
     scanimage: str = "scanimage"
     focus: int | None = None  # manual focus value; None: the backend's default
+    soft_init: bool = False   # experiment: SEND 0x92 before every frame (backend env switch)
+
+    def experiments(self) -> dict[str, str]:
+        """Backend environment switches for the experiments, also named in the logs."""
+        return {"SANE_AVISION_DUAL3_SOFT_INIT": "1"} if self.soft_init else {}
 
 
 # The avision backend has no --depth option: the bit depth is part of --mode.
@@ -315,9 +320,14 @@ def scan_frame(s: ScanSettings, frame: int, out: Path,
         cmd = build_command(s, frame, depth)
         mon = diag.UsbMon(s.device, log).start()
         try:
-            res = run_streamed(cmd, out, s.timeout, log, cancelled,
-                               {"SANE_DEBUG_AVISION": scan_debug_level()}
-                               if scan_debug_level() != "0" else None)
+            env = dict(s.experiments())
+            if scan_debug_level() != "0":
+                env["SANE_DEBUG_AVISION"] = scan_debug_level()
+            flags = ",".join(sorted(s.experiments())) or "none"
+            note_activity(f"frame {frame}: experiments {flags}")
+            if s.experiments():
+                log(f"experiments active: {flags}")
+            res = run_streamed(cmd, out, s.timeout, log, cancelled, env or None)
         except ScanError as exc:   # cancelled or timed out: no partial raw file may stay behind
             _report_diag(f"frame{frame}", str(exc), mon, log)
             out.unlink(missing_ok=True)   # (it would count as an existing number)
@@ -325,10 +335,12 @@ def scan_frame(s: ScanSettings, frame: int, out: Path,
         err = res.stderr.strip()
         if res.returncode == 0 and out.exists() and out.stat().st_size > 0:
             mon.discard()
+            note_activity(f"frame {frame}: OK ({depth} bit), experiments {flags}")
             if info is not None and s.autofocus:
                 info["focus"] = autofocus_result(res.stderr)
             return depth
         last = last_error(err) or f"scanimage exit code {res.returncode}"
+        note_activity(f"frame {frame}: FAILED ({last}), experiments {flags}")
         if re.search(r"scanner not responding", err, re.I):   # the backend says so itself
             last = f"{last} (the backend reports: scanner not responding)"
         try:  # keep the full output for debugging
